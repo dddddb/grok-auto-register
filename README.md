@@ -50,7 +50,7 @@ Grok Register 是一个面向自动化流程研究、测试环境验证和个人
 - 支持 CLI 终端运行，不启动 Tk GUI。
 - 注册流程使用 Chromium/Chrome 浏览器页面完成。
 - 支持多 worker 并发注册（`concurrent_count`），每个 worker 独立浏览器与隔离 profile。
-- 支持 DuckMail、YYDS、Cloudflare 临时邮箱接口。
+- 支持 DuckMail、YYDS、Cloudflare 临时邮箱接口，以及 `maillab/cloud-mail` 随机地址收件。
 - 支持验证码邮件轮询和解析。
 - 支持成功账号实时写入 `accounts_*.txt`。
 - 支持将 SSO token 写入 grok2api 本地或远端池。
@@ -94,7 +94,7 @@ cp config.example.json config.json
 
 | 配置项 | 说明 |
 | --- | --- |
-| `email_provider` | 邮箱服务商：`duckmail`、`yyds`、`cloudflare` |
+| `email_provider` | 邮箱服务商：`duckmail`、`yyds`、`cloudflare`、`cloud-mail` |
 | `register_count` | 本次目标注册数量 |
 | `proxy` | 代理地址，可留空 |
 | `enable_nsfw` | 注册后是否尝试开启 NSFW |
@@ -106,6 +106,11 @@ cp config.example.json config.json
 | `cloudflare_path_token` | Cloudflare token 路径；默认 `/api/token` |
 | `cloudflare_path_messages` | Cloudflare 收件列表路径；默认 `/api/mails` |
 | `defaultDomains` | Cloudflare 临时邮箱默认域名 |
+| `cloud_mail_api_base` | `maillab/cloud-mail` 部署地址，可填站点根地址或以 `/api` 结尾的 API 地址 |
+| `cloud_mail_public_token` | Cloud Mail Public Token；推荐预先生成并填写 |
+| `cloud_mail_admin_email` | Public Token 留空时，用于调用 `/api/public/genToken` 的管理员邮箱 |
+| `cloud_mail_admin_password` | Public Token 留空时，用于调用 `/api/public/genToken` 的管理员密码 |
+| `cloud_mail_domain` | 随机邮箱使用的根域名；支持逗号分隔多个域名并轮换 |
 | `grok2api_auto_add_local` | 是否写入本地 grok2api token 池 |
 | `grok2api_local_token_file` | 本地 grok2api token 文件路径 |
 | `grok2api_auto_add_remote` | 是否写入远端 grok2api |
@@ -169,6 +174,44 @@ cp config.example.json config.json
 ```bash
 python cf_mail_debug.py --api-base "https://你的-worker-api-域名" --auth-mode x-admin-auth --api-key "你的 ADMIN_PASSWORD" --create-path /admin/new_address --domain "你的收信域名.com"
 ```
+
+### Cloud Mail 随机地址模式
+
+该模式适配 [maillab/cloud-mail](https://github.com/maillab/cloud-mail)，不会调用接口创建邮箱账号。程序直接生成随机前缀并拼接根域名，例如 `a8f2k9m3x1qz@example.com`，然后使用公开 API 查询这个地址收到的邮件：
+
+- 生成地址：本地随机生成，不发起创建邮箱请求
+- 查询邮件：`POST /api/public/emailList`
+- 鉴权：请求头 `Authorization: <Public Token>`
+
+使用前必须在 Cloud Mail 后台的系统设置中开启“无人收件”，即“即使没有注册的邮箱也能收到邮件”。否则随机地址未注册为站内账号，Cloud Mail 会拒收邮件。
+
+推荐直接配置已经生成好的 Public Token：
+
+```json
+{
+  "email_provider": "cloud-mail",
+  "cloud_mail_api_base": "https://你的-cloud-mail-域名",
+  "cloud_mail_public_token": "你的 Public Token",
+  "cloud_mail_admin_email": "",
+  "cloud_mail_admin_password": "",
+  "cloud_mail_domain": "你的收信根域名.com"
+}
+```
+
+也可以不填写 `cloud_mail_public_token`，改为配置 Cloud Mail 管理员邮箱和密码。程序会调用 `/api/public/genToken` 自动生成并在当前进程中缓存 Token：
+
+```json
+{
+  "email_provider": "cloud-mail",
+  "cloud_mail_api_base": "https://你的-cloud-mail-域名",
+  "cloud_mail_public_token": "",
+  "cloud_mail_admin_email": "admin@你的收信根域名.com",
+  "cloud_mail_admin_password": "管理员密码",
+  "cloud_mail_domain": "你的收信根域名.com"
+}
+```
+
+Public Token 是 Cloud Mail 实例的全局 Token。运行注册任务期间不要在其他客户端重复生成新 Token，否则旧 Token 会失效；并发注册会复用同一个已缓存 Token。
 
 ### grok2api 远端入池配置
 

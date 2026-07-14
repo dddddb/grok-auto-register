@@ -48,6 +48,11 @@ DEFAULT_CONFIG = {
     "cloudflare_path_accounts": "/api/new_address",
     "cloudflare_path_token": "/api/token",
     "cloudflare_path_messages": "/api/mails",
+    "cloud_mail_api_base": "",
+    "cloud_mail_public_token": "",
+    "cloud_mail_admin_email": "",
+    "cloud_mail_admin_password": "",
+    "cloud_mail_domain": "",
     "proxy": "http://127.0.0.1:7890",
     "enable_nsfw": True,
     "register_count": 1,
@@ -88,6 +93,11 @@ DEFAULT_CONFIG = {
 config = DEFAULT_CONFIG.copy()
 _cf_domain_index = 0
 _cf_domain_lock = threading.Lock()
+_cloud_mail_domain_index = 0
+_cloud_mail_domain_lock = threading.Lock()
+_cloud_mail_token_lock = threading.Lock()
+_cloud_mail_cached_token = ""
+_cloud_mail_cached_token_key = None
 _io_lock = threading.Lock()
 _stats_lock = threading.Lock()
 _cpa_threads_lock = threading.Lock()
@@ -334,6 +344,138 @@ def get_cloudflare_path(key, default_path):
     if not raw.startswith("/"):
         raw = "/" + raw
     return raw
+
+
+def get_cloud_mail_api_base():
+    return str(config.get("cloud_mail_api_base", "") or "").strip().rstrip("/")
+
+
+def get_cloud_mail_public_token():
+    return str(config.get("cloud_mail_public_token", "") or "").strip()
+
+
+def get_cloud_mail_admin_email():
+    return str(config.get("cloud_mail_admin_email", "") or "").strip()
+
+
+def get_cloud_mail_admin_password():
+    return str(config.get("cloud_mail_admin_password", "") or "")
+
+
+def cloud_mail_next_domain():
+    """按配置轮换 cloud-mail 根域名，不创建站内邮箱账号。"""
+    global _cloud_mail_domain_index
+    raw = str(config.get("cloud_mail_domain", "") or "")
+    domains = [item.strip().lstrip("@") for item in raw.split(",") if item.strip().lstrip("@")]
+    if not domains:
+        raise Exception("Cloud Mail 根域名未配置")
+    with _cloud_mail_domain_lock:
+        domain = domains[_cloud_mail_domain_index % len(domains)]
+        _cloud_mail_domain_index += 1
+        return domain
+
+
+def cloud_mail_api_url(path):
+    base = get_cloud_mail_api_base()
+    if not base:
+        raise Exception("Cloud Mail API Base 未配置")
+    normalized_path = "/" + str(path or "").lstrip("/")
+    if base.lower().endswith("/api"):
+        return f"{base}{normalized_path}"
+    return f"{base}/api{normalized_path}"
+
+
+def cloud_mail_response_data(resp, operation):
+    try:
+        data = resp.json()
+    except Exception:
+        raise Exception(f"Cloud Mail {operation} 返回非JSON: {resp.text[:300]}")
+    if resp.status_code >= 400 or not isinstance(data, dict) or data.get("code") != 200:
+        message = data.get("message") if isinstance(data, dict) else ""
+        raise Exception(
+            f"Cloud Mail {operation}失败: HTTP {resp.status_code}"
+            + (f" - {message}" if message else "")
+        )
+    return data.get("data")
+
+
+def cloud_mail_generate_public_token():
+    email = get_cloud_mail_admin_email()
+    password = get_cloud_mail_admin_password()
+    if not email or not password:
+        raise Exception("Cloud Mail Public Token 未配置，且管理员邮箱或密码为空")
+    resp = http_post(
+        cloud_mail_api_url("/public/genToken"),
+        json={"email": email, "password": password},
+        headers={"Content-Type": "application/json"},
+    )
+    data = cloud_mail_response_data(resp, "生成 Public Token")
+    token = data.get("token") if isinstance(data, dict) else ""
+    if not token:
+        raise Exception("Cloud Mail 生成 Public Token 后未返回 token")
+    return str(token)
+
+
+def cloud_mail_resolve_public_token(force_refresh=False):
+    configured = get_cloud_mail_public_token()
+    if configured and not force_refresh:
+        return configured
+
+    global _cloud_mail_cached_token, _cloud_mail_cached_token_key
+    cache_key = (
+        get_cloud_mail_api_base(),
+        get_cloud_mail_admin_email(),
+        get_cloud_mail_admin_password(),
+    )
+    with _cloud_mail_token_lock:
+        if not force_refresh and _cloud_mail_cached_token and _cloud_mail_cached_token_key == cache_key:
+            return _cloud_mail_cached_token
+        _cloud_mail_cached_token = cloud_mail_generate_public_token()
+        _cloud_mail_cached_token_key = cache_key
+        if configured:
+            config["cloud_mail_public_token"] = _cloud_mail_cached_token
+            save_config()
+        return _cloud_mail_cached_token
+
+
+def cloud_mail_list_messages(address, public_token=None):
+    configured_token = get_cloud_mail_public_token()
+    token = (public_token or configured_token) if configured_token else cloud_mail_resolve_public_token()
+    payload = {
+        "toEmail": address,
+        "timeSort": "desc",
+        "num": 1,
+        "size": 20,
+        "type": 0,
+        "isDel": 0,
+    }
+
+    def request(current_token):
+        return http_post(
+            cloud_mail_api_url("/public/emailList"),
+            json=payload,
+            headers={
+                "Authorization": current_token,
+                "Content-Type": "application/json",
+            },
+        )
+
+    resp = request(token)
+    try:
+        return cloud_mail_response_data(resp, "查询邮件") or []
+    except Exception:
+        try:
+            error_data = resp.json()
+        except Exception:
+            error_data = {}
+        is_auth_error = resp.status_code in (401, 403) or (
+            isinstance(error_data, dict) and error_data.get("code") in (401, 403)
+        )
+        can_refresh = bool(get_cloud_mail_admin_email() and get_cloud_mail_admin_password())
+        if not is_auth_error or not can_refresh:
+            raise
+        token = cloud_mail_resolve_public_token(force_refresh=True)
+        return cloud_mail_response_data(request(token), "查询邮件") or []
 
 
 def cloudflare_build_headers(content_type=False):
@@ -1113,6 +1255,79 @@ def yyds_get_oai_code(
     raise Exception(f"YYDS 在 {timeout}s 内未收到验证码邮件")
 
 
+def cloud_mail_get_email_and_token():
+    domain = cloud_mail_next_domain()
+    address = f"{generate_username(12)}@{domain}"
+    public_token = cloud_mail_resolve_public_token()
+    print(f"[*] 已生成 Cloud Mail 随机邮箱: {address}")
+    return address, public_token
+
+
+def cloud_mail_get_oai_code(
+    public_token,
+    address,
+    timeout=180,
+    poll_interval=3,
+    log_callback=None,
+    cancel_callback=None,
+    resend_callback=None,
+):
+    deadline = time.time() + timeout
+    seen_attempts = {}
+    next_resend_at = time.time() + 35
+    while time.time() < deadline:
+        raise_if_cancelled(cancel_callback)
+        if resend_callback and time.time() >= next_resend_at:
+            try:
+                resend_callback()
+                if log_callback:
+                    log_callback("[*] 已触发重新发送验证码")
+            except Exception as exc:
+                if log_callback:
+                    log_callback(f"[Debug] 触发重发验证码失败: {exc}")
+            next_resend_at = time.time() + 35
+
+        try:
+            messages = cloud_mail_list_messages(address, public_token=public_token)
+        except Exception as exc:
+            if log_callback:
+                log_callback(f"[Debug] Cloud Mail 拉取邮件列表失败: {exc}")
+            sleep_with_cancel(poll_interval, cancel_callback)
+            continue
+
+        if log_callback:
+            log_callback(f"[Debug] Cloud Mail 本轮邮件数量: {len(messages)}")
+        for message in messages:
+            message_id = message.get("emailId") or message.get("id")
+            if not message_id:
+                continue
+            attempt = int(seen_attempts.get(message_id, 0))
+            if attempt >= 5:
+                continue
+            seen_attempts[message_id] = attempt + 1
+
+            to_email = str(message.get("toEmail", "") or "").strip().lower()
+            if to_email and to_email != address.lower():
+                continue
+
+            subject = str(message.get("subject", "") or "")
+            parts = []
+            for field in ("code", "text", "content", "message"):
+                value = message.get(field)
+                if isinstance(value, str) and value.strip():
+                    parts.append(value if field != "content" else re.sub(r"<[^>]+>", " ", value))
+            combined = "\n".join(parts)
+            if log_callback:
+                log_callback(f"[Debug] Cloud Mail 收到邮件: {subject}")
+            code = extract_verification_code(combined, subject)
+            if code:
+                if log_callback:
+                    log_callback(f"[*] Cloud Mail 从邮件中提取到验证码: {code}")
+                return code
+        sleep_with_cancel(poll_interval, cancel_callback)
+    raise Exception(f"Cloud Mail 在 {timeout}s 内未收到验证码邮件")
+
+
 def generate_username(length=10):
     chars = string.ascii_lowercase + string.digits
     return "".join(secrets.choice(chars) for _ in range(length))
@@ -1140,6 +1355,8 @@ def get_email_and_token(api_key=None):
     provider = get_email_provider()
     if provider == "yyds":
         return yyds_get_email_and_token(api_key=api_key, jwt=get_yyds_jwt())
+    if provider in ("cloud-mail", "cloud_mail"):
+        return cloud_mail_get_email_and_token()
     if provider == "cloudflare":
         api_base = get_cloudflare_api_base()
         if not api_base:
@@ -1210,6 +1427,16 @@ def get_oai_code(
             cancel_callback=cancel_callback,
             resend_callback=resend_callback,
         )
+    if provider in ("cloud-mail", "cloud_mail"):
+        return cloud_mail_get_oai_code(
+            dev_token,
+            email,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            log_callback=log_callback,
+            cancel_callback=cancel_callback,
+            resend_callback=resend_callback,
+        )
     return duckmail_get_oai_code(
         dev_token,
         email,
@@ -1229,9 +1456,9 @@ def extract_verification_code(text, subject=""):
     if match:
         return match.group(1)
     patterns = [
-        r"verification\s+code[:\s]+(\d{4,8})",
-        r"your\s+code[:\s]+(\d{4,8})",
-        r"confirm(?:ation)?\s+code[:\s]+(\d{4,8})",
+        r"verification\s+code(?:\s+is)?[:\s]+(\d{4,8})",
+        r"your\s+code(?:\s+is)?[:\s]+(\d{4,8})",
+        r"confirm(?:ation)?\s+code(?:\s+is)?[:\s]+(\d{4,8})",
     ]
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
@@ -3159,7 +3386,12 @@ class GrokRegisterGUI:
 
         add_label(0, 0, "邮箱服务商:")
         self.email_provider_var = tk.StringVar(value=config.get("email_provider", "duckmail"))
-        self.email_provider_combo = tk_option_menu(config_frame, self.email_provider_var, ["duckmail", "yyds", "cloudflare"], width=12)
+        self.email_provider_combo = tk_option_menu(
+            config_frame,
+            self.email_provider_var,
+            ["duckmail", "yyds", "cloudflare", "cloud-mail"],
+            width=12,
+        )
         add_field(self.email_provider_combo, 0, 1, sticky=tk.W)
 
         add_label(0, 2, "注册数量:")
@@ -3226,37 +3458,68 @@ class GrokRegisterGUI:
         self.cloudflare_paths_entry = tk_entry(config_frame, textvariable=self.cloudflare_paths_var, width=34)
         add_field(self.cloudflare_paths_entry, 4, 3)
 
-        add_label(5, 0, "grok2api 本地入池:")
+        add_label(5, 0, "Cloud Mail API Base:")
+        self.cloud_mail_api_base_var = tk.StringVar(value=config.get("cloud_mail_api_base", ""))
+        self.cloud_mail_api_base_entry = tk_entry(config_frame, textvariable=self.cloud_mail_api_base_var, width=72)
+        add_field(self.cloud_mail_api_base_entry, 5, 1, columnspan=3)
+
+        add_label(6, 0, "Cloud Mail Public Token:")
+        self.cloud_mail_public_token_var = tk.StringVar(value=config.get("cloud_mail_public_token", ""))
+        self.cloud_mail_public_token_entry = tk_entry(
+            config_frame, textvariable=self.cloud_mail_public_token_var, width=34, show="*"
+        )
+        add_field(self.cloud_mail_public_token_entry, 6, 1)
+
+        add_label(6, 2, "Cloud Mail 根域名:")
+        self.cloud_mail_domain_var = tk.StringVar(value=config.get("cloud_mail_domain", ""))
+        self.cloud_mail_domain_entry = tk_entry(config_frame, textvariable=self.cloud_mail_domain_var, width=34)
+        add_field(self.cloud_mail_domain_entry, 6, 3)
+
+        add_label(7, 0, "Cloud Mail 管理员邮箱:")
+        self.cloud_mail_admin_email_var = tk.StringVar(value=config.get("cloud_mail_admin_email", ""))
+        self.cloud_mail_admin_email_entry = tk_entry(
+            config_frame, textvariable=self.cloud_mail_admin_email_var, width=34
+        )
+        add_field(self.cloud_mail_admin_email_entry, 7, 1)
+
+        add_label(7, 2, "Cloud Mail 管理员密码:")
+        self.cloud_mail_admin_password_var = tk.StringVar(value=config.get("cloud_mail_admin_password", ""))
+        self.cloud_mail_admin_password_entry = tk_entry(
+            config_frame, textvariable=self.cloud_mail_admin_password_var, width=34, show="*"
+        )
+        add_field(self.cloud_mail_admin_password_entry, 7, 3)
+
+        add_label(8, 0, "grok2api 本地入池:")
         self.grok2api_local_auto_var = tk.BooleanVar(value=bool(config.get("grok2api_auto_add_local", True)))
         self.grok2api_local_auto_check = tk_checkbutton(config_frame, variable=self.grok2api_local_auto_var)
-        add_field(self.grok2api_local_auto_check, 5, 1, sticky=tk.W)
+        add_field(self.grok2api_local_auto_check, 8, 1, sticky=tk.W)
 
-        add_label(5, 2, "grok2api 池名:")
+        add_label(8, 2, "grok2api 池名:")
         self.grok2api_pool_name_var = tk.StringVar(value=str(config.get("grok2api_pool_name", "ssoBasic")))
         self.grok2api_pool_name_combo = tk_option_menu(
             config_frame, self.grok2api_pool_name_var, ["ssoBasic", "ssoSuper"], width=12
         )
-        add_field(self.grok2api_pool_name_combo, 5, 3, sticky=tk.W)
+        add_field(self.grok2api_pool_name_combo, 8, 3, sticky=tk.W)
 
-        add_label(6, 0, "本地 token.json:")
+        add_label(9, 0, "本地 token.json:")
         self.grok2api_local_file_var = tk.StringVar(value=str(config.get("grok2api_local_token_file", "")))
         self.grok2api_local_file_entry = tk_entry(config_frame, textvariable=self.grok2api_local_file_var, width=72)
-        add_field(self.grok2api_local_file_entry, 6, 1, columnspan=3)
+        add_field(self.grok2api_local_file_entry, 9, 1, columnspan=3)
 
-        add_label(7, 0, "grok2api 远端入池:")
+        add_label(10, 0, "grok2api 远端入池:")
         self.grok2api_remote_auto_var = tk.BooleanVar(value=bool(config.get("grok2api_auto_add_remote", False)))
         self.grok2api_remote_auto_check = tk_checkbutton(config_frame, variable=self.grok2api_remote_auto_var)
-        add_field(self.grok2api_remote_auto_check, 7, 1, sticky=tk.W)
+        add_field(self.grok2api_remote_auto_check, 10, 1, sticky=tk.W)
 
-        add_label(8, 0, "grok2api 远端 Base:")
+        add_label(11, 0, "grok2api 远端 Base:")
         self.grok2api_remote_base_var = tk.StringVar(value=str(config.get("grok2api_remote_base", "")))
         self.grok2api_remote_base_entry = tk_entry(config_frame, textvariable=self.grok2api_remote_base_var, width=72)
-        add_field(self.grok2api_remote_base_entry, 8, 1, columnspan=3)
+        add_field(self.grok2api_remote_base_entry, 11, 1, columnspan=3)
 
-        add_label(9, 0, "grok2api 远端 app_key:")
+        add_label(12, 0, "grok2api 远端 app_key:")
         self.grok2api_remote_key_var = tk.StringVar(value=str(config.get("grok2api_remote_app_key", "")))
         self.grok2api_remote_key_entry = tk_entry(config_frame, textvariable=self.grok2api_remote_key_var, width=72)
-        add_field(self.grok2api_remote_key_entry, 9, 1, columnspan=3)
+        add_field(self.grok2api_remote_key_entry, 12, 1, columnspan=3)
 
         btn_frame = tk.Frame(main_frame, bg=UI_BG)
         btn_frame.grid(row=1, column=0, sticky=tk.EW, pady=(0, 6))
@@ -3353,6 +3616,11 @@ class GrokRegisterGUI:
         config["cloudflare_api_base"] = self.cloudflare_api_base_var.get().strip()
         config["cloudflare_api_key"] = self.cloudflare_api_key_var.get().strip()
         config["cloudflare_auth_mode"] = self.cloudflare_auth_mode_var.get().strip() or "none"
+        config["cloud_mail_api_base"] = self.cloud_mail_api_base_var.get().strip()
+        config["cloud_mail_public_token"] = self.cloud_mail_public_token_var.get().strip()
+        config["cloud_mail_domain"] = self.cloud_mail_domain_var.get().strip()
+        config["cloud_mail_admin_email"] = self.cloud_mail_admin_email_var.get().strip()
+        config["cloud_mail_admin_password"] = self.cloud_mail_admin_password_var.get()
         config["grok2api_auto_add_local"] = bool(self.grok2api_local_auto_var.get())
         config["grok2api_local_token_file"] = self.grok2api_local_file_var.get().strip()
         config["grok2api_pool_name"] = self.grok2api_pool_name_var.get().strip() or "ssoBasic"
@@ -3369,6 +3637,20 @@ class GrokRegisterGUI:
         if config["email_provider"] == "cloudflare" and not config["cloudflare_api_base"]:
             self.log("[!] Cloudflare 模式需要先填写 Cloudflare API Base")
             return
+        if config["email_provider"] in ("cloud-mail", "cloud_mail"):
+            if not config["cloud_mail_api_base"]:
+                self.log("[!] Cloud Mail 模式需要先填写 API Base")
+                return
+            if not config["cloud_mail_domain"]:
+                self.log("[!] Cloud Mail 模式需要先填写根域名")
+                return
+            has_public_token = bool(config["cloud_mail_public_token"])
+            has_admin_credentials = bool(
+                config["cloud_mail_admin_email"] and config["cloud_mail_admin_password"]
+            )
+            if not has_public_token and not has_admin_credentials:
+                self.log("[!] Cloud Mail 需要 Public Token，或填写管理员邮箱和密码自动生成")
+                return
         try:
             count = int(self.count_var.get())
         except Exception:
