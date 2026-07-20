@@ -112,9 +112,15 @@ def _clear_profile_singleton_locks(profile_dir: str) -> None:
             print(f"[solver] warn: could not remove {name}: {exc}")
 
 
+def _hide_window_enabled() -> bool:
+    # default on; set TS_HIDE_WINDOW=0 to show Chrome while solving
+    v = (os.environ.get("TS_HIDE_WINDOW") or "1").strip().lower()
+    return v not in ("0", "false", "no", "off")
+
+
 def _browser_launch_args() -> List[str]:
     """Flags that reduce restore bubbles / first-run UI that steal focus."""
-    return [
+    args = [
         "--disable-session-crashed-bubble",
         "--hide-crash-restore-bubble",
         "--disable-infobars",
@@ -126,9 +132,18 @@ def _browser_launch_args() -> List[str]:
         "--disable-component-update",
         "--password-store=basic",
         "--use-mock-keychain",
-        "--start-maximized",
-        "--window-position=0,0",
     ]
+    if _hide_window_enabled():
+        # keep a real window (not headless) but park it off-screen
+        args.extend(
+            [
+                "--window-size=900,700",
+                "--window-position=-32000,-32000",
+            ]
+        )
+    else:
+        args.extend(["--start-maximized", "--window-position=0,0"])
+    return args
 
 
 def _prepare_chrome_profile(profile_dir: str) -> None:
@@ -307,9 +322,46 @@ def _quad_to_rect(quad) -> Optional[Dict[str, float]]:
 
 # Only report REAL iframes (never empty #_ts_box containers).
 
-def _windows_enum_chrome_hwnds() -> List[int]:
-    """Top-level visible Chrome windows (best-effort)."""
+# Solver-owned Chrome PIDs only. Never touch Edge / user's normal Chrome.
+_tls_solver = threading.local()
+
+
+def _solver_pids() -> set:
+    pids = getattr(_tls_solver, "pids", None)
+    if pids is None:
+        pids = set()
+        _tls_solver.pids = pids
+    return pids
+
+
+def _register_solver_browser(browser) -> Optional[int]:
+    pid = getattr(browser, "_process_pid", None)
+    if not pid:
+        proc = getattr(browser, "_process", None)
+        pid = getattr(proc, "pid", None) if proc is not None else None
+    if pid:
+        _solver_pids().add(int(pid))
+        print(f"[solver] registered Chrome pid={pid}")
+    return int(pid) if pid else None
+
+
+def _unregister_solver_browser(browser) -> None:
+    pid = getattr(browser, "_process_pid", None)
+    if not pid:
+        proc = getattr(browser, "_process", None)
+        pid = getattr(proc, "pid", None) if proc is not None else None
+    if pid:
+        _solver_pids().discard(int(pid))
+
+
+def _windows_enum_chrome_hwnds(pids: Optional[set] = None) -> List[int]:
+    """Top-level windows for solver Chrome PIDs only (never Edge/user Chrome)."""
     if platform.system() != "Windows":
+        return []
+    if pids is None:
+        pids = set(_solver_pids())
+    if not pids:
+        # refuse to touch any Chromium window without a known solver PID
         return []
     user32 = ctypes.windll.user32
     hwnds: List[int] = []
@@ -323,21 +375,34 @@ def _windows_enum_chrome_hwnds() -> List[int]:
         user32.GetWindowTextW(hwnd, title, length + 1)
         cls = ctypes.create_unicode_buffer(256)
         user32.GetClassNameW(hwnd, cls, 256)
-        # Chrome_WidgetWin_1 is the main UI window class.
-        if cls.value == "Chrome_WidgetWin_1" and title.value:
-            hwnds.append(int(hwnd))
+        # Chrome_WidgetWin_1 is shared by Chrome AND Edge.
+        if cls.value != "Chrome_WidgetWin_1" or not title.value:
+            return True
+        # hard-skip Edge by title (belt even if PID filter fails)
+        tlow = title.value.lower()
+        if "microsoft" in tlow and "edge" in tlow:
+            return True
+        if title.value.endswith("— Microsoft​ Edge") or "Microsoft Edge" in title.value:
+            return True
+        pid = ctypes.c_ulong(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if int(pid.value) not in pids:
+            return True
+        hwnds.append(int(hwnd))
         return True
 
     user32.EnumWindows(_enum, 0)
     return hwnds
 
 
-def _windows_force_foreground(hwnd: int) -> bool:
+def _windows_force_foreground(hwnd: int, park_offscreen: bool = False) -> bool:
     """
     Pull Chrome to the foreground so Turnstile accepts input.
 
     Background Python processes are often blocked from SetForegroundWindow.
     Use minimize/restore + Alt key + AttachThreadInput workarounds.
+    When park_offscreen=True (hide mode), restore off-screen so the user
+    barely sees a flash; CDP/OS clicks still hit a real window.
     """
     if platform.system() != "Windows" or not hwnd:
         return False
@@ -347,7 +412,6 @@ def _windows_force_foreground(hwnd: int) -> bool:
         SW_MINIMIZE = 6
         SW_RESTORE = 9
         SW_SHOW = 5
-        SW_SHOWMAXIMIZED = 3
 
         # Unlock foreground restriction when possible
         try:
@@ -365,6 +429,15 @@ def _windows_force_foreground(hwnd: int) -> bool:
         user32.ShowWindow(hwnd, SW_RESTORE)
         time.sleep(0.05)
         user32.ShowWindow(hwnd, SW_SHOW)
+
+        if park_offscreen:
+            # keep window real but not on the visible desktop
+            SWP_NOSIZE = 0x0001
+            SWP_NOZORDER = 0x0004
+            SWP_SHOWWINDOW = 0x0040
+            user32.SetWindowPos(
+                hwnd, 0, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW
+            )
 
         foreground = user32.GetForegroundWindow()
         fg_tid = user32.GetWindowThreadProcessId(foreground, None) if foreground else 0
@@ -402,9 +475,14 @@ def _windows_force_foreground(hwnd: int) -> bool:
         SWP_NOMOVE = 0x0002
         SWP_NOSIZE = 0x0001
         SWP_SHOWWINDOW = 0x0040
-        user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
-        time.sleep(0.05)
-        user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+        if not park_offscreen:
+            user32.SetWindowPos(
+                hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+            )
+            time.sleep(0.05)
+            user32.SetWindowPos(
+                hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+            )
         user32.SetForegroundWindow(hwnd)
 
         for tid in attached:
@@ -415,14 +493,64 @@ def _windows_force_foreground(hwnd: int) -> bool:
 
         fg = user32.GetForegroundWindow()
         ok = fg == hwnd
-        print(f"[solver] foreground hwnd={hwnd} ok={ok} actual={fg}")
+        print(f"[solver] foreground hwnd={hwnd} ok={ok} actual={fg} park={park_offscreen}")
         return ok
     except Exception as exc:
         print(f"[solver] warn: foreground failed: {exc}")
         return False
 
 
-def _windows_focus_chrome(prefer_substrings: Optional[List[str]] = None) -> bool:
+def _windows_park_chrome() -> bool:
+    """Move Chrome off-screen (keep WS_VISIBLE so CDP clicks still work)."""
+    if platform.system() != "Windows" or not _hide_window_enabled():
+        return False
+    user32 = ctypes.windll.user32
+    SWP_NOSIZE = 0x0001
+    SWP_NOZORDER = 0x0004
+    SWP_NOACTIVATE = 0x0010
+    hwnds = _windows_enum_chrome_hwnds()
+    if not hwnds:
+        return False
+    ok = False
+    for hwnd in hwnds:
+        try:
+            user32.SetWindowPos(
+                hwnd, 0, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+            )
+            ok = True
+        except Exception:
+            pass
+    if ok:
+        print(f"[solver] parked Chrome off-screen n={len(hwnds)}")
+    return ok
+
+
+def _windows_unpark_chrome(x: int = 40, y: int = 40) -> bool:
+    """Briefly place Chrome on-screen for real OS mouse clicks."""
+    if platform.system() != "Windows":
+        return False
+    user32 = ctypes.windll.user32
+    SWP_NOZORDER = 0x0004
+    SWP_SHOWWINDOW = 0x0040
+    hwnds = _windows_enum_chrome_hwnds()
+    if not hwnds:
+        return False
+    ok = False
+    for hwnd in hwnds:
+        try:
+            user32.SetWindowPos(hwnd, 0, int(x), int(y), 900, 700, SWP_NOZORDER | SWP_SHOWWINDOW)
+            ok = True
+        except Exception:
+            pass
+    if ok:
+        print(f"[solver] unparked Chrome to ({x},{y}) for OS click")
+    return ok
+
+
+def _windows_focus_chrome(
+    prefer_substrings: Optional[List[str]] = None,
+    park: Optional[bool] = None,
+) -> bool:
     hwnds = _windows_enum_chrome_hwnds()
     if not hwnds:
         print("[solver] warn: no Chrome window found to focus")
@@ -432,6 +560,8 @@ def _windows_focus_chrome(prefer_substrings: Optional[List[str]] = None) -> bool
     prefer_substrings = prefer_substrings or [
         "x.ai", "Grok", "grok", "accounts.x.ai", "Cloudflare", "请验证"
     ]
+    if park is None:
+        park = _hide_window_enabled()
 
     def title_of(hwnd: int) -> str:
         n = user32.GetWindowTextLengthW(hwnd)
@@ -455,9 +585,9 @@ def _windows_focus_chrome(prefer_substrings: Optional[List[str]] = None) -> bool
 
     for score, hwnd, title in ranked:
         print(f"[solver] focusing Chrome hwnd={hwnd} score={score} title={title[:60]!r}")
-        if _windows_force_foreground(hwnd):
+        if _windows_force_foreground(hwnd, park_offscreen=park):
             return True
-    return _windows_force_foreground(ranked[0][1])
+    return _windows_force_foreground(ranked[0][1], park_offscreen=park)
 
 
 def _windows_os_click(screen_x: int, screen_y: int) -> None:
@@ -620,7 +750,10 @@ async def _solve(sitekey: str, siteurl: str, timeout: int) -> str:
 
     try:
         stage = "browser_start"
-        print(f"[solver] start sitekey={sitekey[:18]}... url={siteurl} timeout={timeout}s")
+        print(
+            f"[solver] start sitekey={sitekey[:18]}... url={siteurl} timeout={timeout}s "
+            f"hide_window={_hide_window_enabled()}"
+        )
         profile_dir = _acquire_profile_dir()
         last_start_err: Optional[BaseException] = None
         browser = None
@@ -642,6 +775,7 @@ async def _solve(sitekey: str, siteurl: str, timeout: int) -> str:
                     ),
                     timeout=start_budget,
                 )
+                _register_solver_browser(browser)
                 last_start_err = None
                 break
             except Exception as exc:
@@ -669,9 +803,11 @@ async def _solve(sitekey: str, siteurl: str, timeout: int) -> str:
 
         # Turnstile / CF often ignore synthetic clicks until the real Chrome
         # window is foreground. Taskbar icon alone is not enough.
+        # Hide mode: still focus, but park off-screen so user barely sees a flash.
         if platform.system() == "Windows":
             await asyncio.sleep(0.4)
             _windows_focus_chrome()
+            _windows_park_chrome()
 
         stage = "page_open"
         nav_budget = max(8.0, min(25.0, _remaining(deadline) * 0.4))
@@ -1150,6 +1286,8 @@ async def _solve(sitekey: str, siteurl: str, timeout: int) -> str:
                 pass
             if platform.system() == "Windows":
                 _windows_focus_chrome()
+                # stay off-screen after focus dance when hide mode is on
+                _windows_park_chrome()
             await page.evaluate(
                 """
                 (() => {
@@ -1341,9 +1479,12 @@ async def _solve(sitekey: str, siteurl: str, timeout: int) -> str:
 
             # If CDP click did nothing, forcibly foreground Chrome and use a real
             # OS mouse click. Users previously had to click the taskbar icon first.
+            # Hide mode: briefly unpark on-screen so SendInput hits the widget, then re-park.
             if platform.system() == "Windows":
                 print("[solver] forcing Chrome foreground + OS click fallback")
-                _windows_focus_chrome()
+                if _hide_window_enabled():
+                    _windows_unpark_chrome(40, 40)
+                _windows_focus_chrome(park=False)
                 await asyncio.sleep(0.25)
                 try:
                     await page.send(cdp.page.bring_to_front())
@@ -1375,13 +1516,16 @@ async def _solve(sitekey: str, siteurl: str, timeout: int) -> str:
                     ):
                         try:
                             print(f"[solver] {tag} click at ({sx+ox_off},{sy+oy_off})")
-                            _windows_focus_chrome()
+                            if _hide_window_enabled():
+                                _windows_unpark_chrome(40, 40)
+                            _windows_focus_chrome(park=False)
                             _windows_os_click(sx + ox_off, sy + oy_off)
                         except Exception as exc:
                             print(f"[solver] OS click failed: {exc}")
                         for _ in range(10):
                             tok = await get_token()
                             if tok:
+                                _windows_park_chrome()
                                 return tok
                             await asyncio.sleep(0.3)
                     # After OS clicks, also re-try CDP now that window is foreground
@@ -1392,12 +1536,14 @@ async def _solve(sitekey: str, siteurl: str, timeout: int) -> str:
                     for _ in range(10):
                         tok = await get_token()
                         if tok:
+                            _windows_park_chrome()
                             return tok
                         await asyncio.sleep(0.3)
                     dbg = await post_click_debug()
                     print(f"[solver] post-OS-click status: {dbg}")
                 else:
                     print("[solver] OS click skipped: no viewport geometry")
+                _windows_park_chrome()
 
             await asyncio.sleep(0.5)
             return await get_token()
@@ -1549,6 +1695,10 @@ async def _solve(sitekey: str, siteurl: str, timeout: int) -> str:
         ) from exc
     finally:
         if browser is not None:
+            try:
+                _unregister_solver_browser(browser)
+            except Exception:
+                pass
             try:
                 browser.stop()
             except Exception:
