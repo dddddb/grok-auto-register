@@ -44,7 +44,8 @@ from cpa_xai.schema import (  # noqa: E402
 )
 
 DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 8765
+# 8765 在部分 Windows 上被输入法/系统占用，改用更高端口
+DEFAULT_PORT = 18765
 DEFAULT_CPA_BASE = "http://127.0.0.1:8317"
 STATIC_DIR = Path(__file__).resolve().parent / "cpa_health_static"
 
@@ -944,7 +945,22 @@ def main() -> None:
         print(f"  reachable: no - {ping.get('error') or ping.get('status')}")
 
     ThreadingHTTPServer.allow_reuse_address = True
-    httpd = ThreadingHTTPServer((args.host, args.port), Handler)
+    port = int(args.port)
+    httpd = None
+    last_err: BaseException | None = None
+    for try_port in (port, port + 1, port + 2, 28765, 38765):
+        try:
+            httpd = ThreadingHTTPServer((args.host, try_port), Handler)
+            if try_port != port:
+                print(f"  port {port} busy, using {try_port}")
+            port = try_port
+            break
+        except OSError as exc:
+            last_err = exc
+            httpd = None
+    if httpd is None:
+        raise SystemExit(f"bind failed on {args.host}:{args.port} (+fallback): {last_err}")
+    print(f"  open     : http://{args.host}:{port}/")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
