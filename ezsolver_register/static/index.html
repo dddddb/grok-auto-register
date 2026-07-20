@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="captcha-gateway-ui" content="v3.2-ssl-tls" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Grok 注册控制台</title>
+  <style>
+    :root {
+      --bg: #f3f4f6;
+      --surface: #ffffff;
+      --ink: #111827;
+      --muted: #6b7280;
+      --line: #d1d5db;
+      --accent: #0f766e;
+      --danger: #b91c1c;
+      --ok: #047857;
+      --warn: #b45309;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: var(--sans);
+      color: var(--ink);
+      background: var(--bg);
+      min-height: 100vh;
+      letter-spacing: 0;
+    }
+    .top {
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .top-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .mark {
+      width: 28px; height: 28px; border-radius: 6px;
+      background: var(--accent); color: #fff;
+      display: grid; place-items: center; font-weight: 700; font-size: 13px;
+      flex: 0 0 auto;
+    }
+    .brand h1 { margin: 0; font-size: 15px; font-weight: 650; }
+    .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      border: 1px solid var(--line); background: var(--bg);
+      border-radius: 999px; padding: 6px 10px; font-size: 12px; color: var(--muted);
+      white-space: nowrap;
+    }
+    .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; }
+    .pill.online { color: var(--ok); background: #ecfdf5; border-color: #a7f3d0; }
+    .pill.online .dot { background: var(--ok); }
+    .pill.offline { color: var(--danger); background: #fef2f2; border-color: #fecaca; }
+    .pill.offline .dot { background: var(--danger); }
+    .pill.busy { color: var(--warn); background: #fffbeb; border-color: #fde68a; }
+    .pill.busy .dot { background: var(--warn); }
+
+    .wrap {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 16px;
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 960px) {
+      .wrap { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .panel-h {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .panel-h h2 { margin: 0; font-size: 13px; font-weight: 650; }
+    .panel-b { padding: 14px; }
+
+    .mode {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .mode button {
+      border: 1px solid var(--line);
+      background: #f9fafb;
+      border-radius: 8px;
+      padding: 10px 12px;
+      text-align: left;
+      cursor: pointer;
+      color: var(--ink);
+      min-height: 64px;
+    }
+    .mode button:hover { border-color: #9ca3af; }
+    .mode button.active {
+      border-color: var(--accent);
+      background: #f0fdfa;
+      box-shadow: inset 0 0 0 1px var(--accent);
+    }
+    .mode .t { display: block; font-size: 13px; font-weight: 650; margin-bottom: 4px; }
+    .mode .d { display: block; font-size: 11px; color: var(--muted); line-height: 1.35; }
+
+    .field { margin-bottom: 12px; }
+    .field label {
+      display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 500;
+    }
+    .field input {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 13px;
+      background: #fff;
+      color: var(--ink);
+      font-family: var(--mono);
+    }
+    .field input:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12);
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .check {
+      display: flex; align-items: center; gap: 8px;
+      font-size: 12px; color: var(--ink); margin: 4px 0 12px;
+    }
+    .check input { width: 14px; height: 14px; }
+
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      border: 1px solid var(--line);
+      background: #fff;
+      color: var(--ink);
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-danger {
+      background: #fff;
+      border-color: #fca5a5;
+      color: var(--danger);
+    }
+    .btn-ghost { background: #f9fafb; }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .stat {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px;
+      background: #fafafa;
+    }
+    .stat .k { font-size: 11px; color: var(--muted); }
+    .stat .v { font-size: 18px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .meta {
+      margin-top: 12px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+      word-break: break-all;
+    }
+    .meta strong { color: var(--ink); font-weight: 600; }
+
+    .log-tools { display: flex; gap: 8px; align-items: center; }
+    .logbox {
+      height: calc(100vh - 180px);
+      min-height: 420px;
+      overflow: auto;
+      background: #0b1220;
+      color: #e5e7eb;
+      border-radius: 0 0 8px 8px;
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .log-line { margin: 0 0 2px; }
+    .log-ts { color: #93c5fd; margin-right: 8px; }
+    .hint {
+      font-size: 12px; color: var(--muted); line-height: 1.45; margin: 0 0 12px;
+    }
+    .ez-only.hidden, .gw-only.hidden, .proto-only.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div class="brand">
+        <div class="mark">G</div>
+        <div>
+          <h1>Grok 注册控制台</h1>
+          <p>三链路：原注册 / EzSolver / 纯协议 HTTP</p>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <div class="pill" id="jobPill"><span class="dot"></span><span id="jobText">空闲</span></div>
+        <div class="pill" id="ezPill"><span class="dot"></span><span id="ezText">EzSolver —</span></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="panel">
+      <div class="panel-h"><h2>任务</h2></div>
+      <div class="panel-b">
+        <p class="hint">不改动原注册文件。本地链路用 8191/内置引擎；云端打码请点独立菜单「Gateway 云端打码」，与本地打码配置分离。</p>
+
+        <div class="mode" role="group" aria-label="注册方式">
+          <button type="button" id="modeLegacy" class="active" data-mode="legacy">
+            <span class="t">原注册链路</span>
+            <span class="d">本地点击 Turnstile / 原逻辑</span>
+          </button>
+          <button type="button" id="modeEz" data-mode="ezsolver">
+            <span class="t">EzSolver 链路</span>
+            <span class="d">浏览器流程 + 本地 8191 / 内置打码</span>
+          </button>
+          <button type="button" id="modeProto" data-mode="protocol">
+            <span class="t">纯协议 HTTP</span>
+            <span class="d">不打开浏览器，全程 HTTP + 本地打码</span>
+          </button>
+          <button type="button" id="modeGateway" data-mode="gateway">
+            <span class="t">Gateway 云端打码</span>
+            <span class="d">纯协议 HTTP + Captcha Gateway（独立菜单）</span>
+          </button>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label for="count">注册数量</label>
+            <input id="count" type="number" min="1" max="2500" step="1" value="1" />
+          </div>
+          <div class="field" id="concurrentField">
+            <label for="concurrent">并发数</label>
+            <input id="concurrent" type="number" min="1" max="20" step="1" value="1" />
+          </div>
+        </div>
+        <p class="hint" id="concurrentHint">原注册/EzSolver 固定 1 并发（共享浏览器）。纯协议/Gateway 可设 1–20。</p>
+
+        <div class="ez-only" id="ezPanel">
+          <div class="field">
+            <label for="turnstileMode">本地打码路由 TURNSTILE_MODE</label>
+            <select id="turnstileMode" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:13px;background:#fff;color:var(--ink);font-family:var(--mono);">
+              <option value="auto" selected>auto — 优先 8191，失败则内置</option>
+              <option value="embedded">embedded — 仅内置 turnstile_engine</option>
+              <option value="http">http — 仅本地 127.0.0.1:8191</option>
+            </select>
+          </div>
+          <p class="hint" id="turnstileModeHint">当前将走：自动（有外部用外部，否则内置）。云端请用上方「Gateway 云端打码」菜单。</p>
+          <div class="field">
+            <label for="ezBase">外部打码 Base（http / auto）</label>
+            <input id="ezBase" type="url" value="http://127.0.0.1:8191" spellcheck="false" />
+          </div>
+          <div class="row">
+            <div class="field">
+              <label for="ezTimeout">超时 (秒)</label>
+              <input id="ezTimeout" type="number" min="15" max="300" step="1" value="90" />
+            </div>
+            <div class="field">
+              <label for="ezSitekey">固定 sitekey (可选)</label>
+              <input id="ezSitekey" type="text" value="0x4AAAAAAAhr9JGVDZbrZOo0" spellcheck="false" />
+            </div>
+          </div>
+          <label class="check">
+            <input id="ezPrefer" type="checkbox" checked />
+            已有 token 时跳过求解（仅浏览器 EzSolver 链路）
+          </label>
+          <label class="check">
+            <input id="ezConfirm" type="checkbox" checked />
+            注入后失败时回退原点击（仅浏览器 EzSolver 链路）
+          </label>
+        </div>
+
+        <div class="gw-only hidden" id="gatewayPanel">
+          <div class="field">
+            <label for="gwBase">Captcha Gateway Base URL</label>
+            <input id="gwBase" type="url" value="https://sub.aixiangshu.com" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label for="gwKey">API 密钥（sk-...）</label>
+            <input id="gwKey" type="password" value="" placeholder="sk-你的API密钥" spellcheck="false" autocomplete="off" />
+          </div>
+          <label class="check">
+            <input id="gwSslVerify" type="checkbox" />
+            校验 SSL 证书（遇 handshake/证书域名错误请保持关闭）
+          </label>
+          <div class="row">
+            <div class="field">
+              <label for="gwTimeout">Gateway 超时 (秒)</label>
+              <input id="gwTimeout" type="number" min="15" max="300" step="1" value="120" />
+            </div>
+            <div class="field">
+              <label for="ezSitekeyGw">固定 sitekey (可选)</label>
+              <input id="ezSitekeyGw" type="text" value="0x4AAAAAAAhr9JGVDZbrZOo0" spellcheck="false" />
+            </div>
+          </div>
+          <label class="check">
+            <input id="protoFallbackGw" type="checkbox" />
+            紧急回退浏览器（默认关闭）
+          </label>
+          <p class="hint">独立菜单：纯协议 HTTP + Captcha Gateway（POST /captcha/solve）。与本地 auto/http/embedded 完全分离。</p>
+          <p class="hint" id="gwHint">Gateway: ready</p>
+        </div>
+
+        <div class="proto-only hidden" id="protoPanel">
+          <label class="check">
+            <input id="protoFallback" type="checkbox" />
+            紧急回退浏览器（默认关闭；纯协议失败时才用）
+          </label>
+          <p class="hint" id="protoHint">pure HTTP: ready · browser: off</p>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-primary" id="btnStart" type="button">开始</button>
+          <button class="btn btn-danger" id="btnStop" type="button" disabled>停止</button>
+          <button class="btn btn-ghost" id="btnHealth" type="button">检测打码</button>
+        </div>
+
+        <div class="stats">
+          <div class="stat"><div class="k">目标</div><div class="v" id="sTarget">0</div></div>
+          <div class="stat"><div class="k">成功</div><div class="v" id="sSuccess">0</div></div>
+          <div class="stat"><div class="k">失败</div><div class="v" id="sFail">0</div></div>
+        </div>
+        <div class="meta">
+          模式：<strong id="sMode">legacy</strong><br />
+          打码：<strong id="sTsMode">auto</strong> · <strong id="sTsRoute">—</strong><br />
+          并发：<strong id="sConc">1</strong> · 活跃：<strong id="sActive">0</strong><br />
+          输出：<strong id="sFile">—</strong><br />
+          最近错误：<strong id="sErr">—</strong>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-h">
+        <h2>运行日志</h2>
+        <div class="log-tools">
+          <button class="btn btn-ghost" id="btnClearLog" type="button">清空</button>
+          <button class="btn btn-ghost" id="btnPauseLog" type="button">暂停滚底</button>
+        </div>
+      </div>
+      <div class="logbox" id="logbox" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <script>
+    const state = {
+      mode: "legacy",
+      lastLogId: 0,
+      autoScroll: true,
+      pollTimer: null,
+    };
+
+    const els = {
+      modeLegacy: document.getElementById("modeLegacy"),
+      modeEz: document.getElementById("modeEz"),
+      modeProto: document.getElementById("modeProto"),
+      modeGateway: document.getElementById("modeGateway"),
+      ezPanel: document.getElementById("ezPanel"),
+      gatewayPanel: document.getElementById("gatewayPanel"),
+      protoPanel: document.getElementById("protoPanel"),
+      protoHint: document.getElementById("protoHint"),
+      count: document.getElementById("count"),
+      concurrent: document.getElementById("concurrent"),
+      concurrentHint: document.getElementById("concurrentHint"),
+      concurrentField: document.getElementById("concurrentField"),
+      turnstileMode: document.getElementById("turnstileMode"),
+      turnstileModeHint: document.getElementById("turnstileModeHint"),
+      ezBase: document.getElementById("ezBase"),
+      ezTimeout: document.getElementById("ezTimeout"),
+      ezSitekey: document.getElementById("ezSitekey"),
+      ezPrefer: document.getElementById("ezPrefer"),
+      ezConfirm: document.getElementById("ezConfirm"),
+      gwHint: document.getElementById("gwHint"),
+      protoFallbackGw: document.getElementById("protoFallbackGw"),
+      gwBase: document.getElementById("gwBase"),
+      gwKey: document.getElementById("gwKey"),
+      gwTimeout: document.getElementById("gwTimeout"),
+      ezSitekeyGw: document.getElementById("ezSitekeyGw"),
+      protoFallback: document.getElementById("protoFallback"),
+      btnStart: document.getElementById("btnStart"),
+      btnStop: document.getElementById("btnStop"),
+      btnHealth: document.getElementById("btnHealth"),
+      btnClearLog: document.getElementById("btnClearLog"),
+      btnPauseLog: document.getElementById("btnPauseLog"),
+      logbox: document.getElementById("logbox"),
+      jobPill: document.getElementById("jobPill"),
+      jobText: document.getElementById("jobText"),
+      ezPill: document.getElementById("ezPill"),
+      ezText: document.getElementById("ezText"),
+      sTarget: document.getElementById("sTarget"),
+      sSuccess: document.getElementById("sSuccess"),
+      sFail: document.getElementById("sFail"),
+      sMode: document.getElementById("sMode"),
+      sTsMode: document.getElementById("sTsMode"),
+      sTsRoute: document.getElementById("sTsRoute"),
+      sConc: document.getElementById("sConc"),
+      sActive: document.getElementById("sActive"),
+      sFile: document.getElementById("sFile"),
+      sErr: document.getElementById("sErr"),
+    };
+
+    function setMode(mode) {
+      if (mode === "ezsolver" || mode === "protocol" || mode === "gateway") state.mode = mode;
+      else state.mode = "legacy";
+      // re-bind in case els were incomplete on first paint
+      if (!els.modeGateway) els.modeGateway = document.getElementById("modeGateway");
+      if (!els.gatewayPanel) els.gatewayPanel = document.getElementById("gatewayPanel");
+      els.modeLegacy.classList.toggle("active", state.mode === "legacy");
+      els.modeEz.classList.toggle("active", state.mode === "ezsolver");
+      els.modeProto.classList.toggle("active", state.mode === "protocol");
+      if (els.modeGateway) els.modeGateway.classList.toggle("active", state.mode === "gateway");
+      const needLocal = state.mode === "ezsolver" || state.mode === "protocol";
+      const isGw = state.mode === "gateway";
+      const isProtoLike = state.mode === "protocol" || state.mode === "gateway";
+      if (els.ezPanel) els.ezPanel.classList.toggle("hidden", !needLocal);
+      if (els.gatewayPanel) els.gatewayPanel.classList.toggle("hidden", !isGw);
+      if (els.protoPanel) els.protoPanel.classList.toggle("hidden", state.mode !== "protocol");
+      if (els.concurrent) {
+        els.concurrent.disabled = !isProtoLike;
+        if (!isProtoLike) els.concurrent.value = "1";
+        els.concurrent.title = isProtoLike
+          ? "纯协议/Gateway 并发 worker 数（1-20）"
+          : "浏览器模式仅支持 1 并发";
+      }
+      if (els.concurrentHint) {
+        els.concurrentHint.textContent = isProtoLike
+          ? "协议/Gateway 并发 1–20；过高易触发设备码 429。"
+          : "原注册/EzSolver 固定 1 并发（共享浏览器）。";
+      }
+      if (els.sMode) els.sMode.textContent = state.mode;
+    }
+
+    function appendLogs(items) {
+      if (!items || !items.length) return;
+      const frag = document.createDocumentFragment();
+      for (const item of items) {
+        const line = document.createElement("div");
+        line.className = "log-line";
+        const ts = document.createElement("span");
+        ts.className = "log-ts";
+        ts.textContent = item.ts || "";
+        line.appendChild(ts);
+        line.appendChild(document.createTextNode(item.message || ""));
+        frag.appendChild(line);
+        state.lastLogId = Math.max(state.lastLogId, Number(item.id) || 0);
+      }
+      els.logbox.appendChild(frag);
+      if (state.autoScroll) {
+        els.logbox.scrollTop = els.logbox.scrollHeight;
+      }
+    }
+
+    function setJobPill(running, stopRequested) {
+      els.jobPill.classList.remove("online", "offline", "busy");
+      if (running && stopRequested) {
+        els.jobPill.classList.add("busy");
+        els.jobText.textContent = "停止中";
+      } else if (running) {
+        els.jobPill.classList.add("busy");
+        els.jobText.textContent = "运行中";
+      } else {
+        els.jobPill.classList.add("online");
+        els.jobText.textContent = "空闲";
+      }
+      els.btnStart.disabled = !!running;
+      els.btnStop.disabled = !running;
+      els.modeLegacy.disabled = !!running;
+      els.modeEz.disabled = !!running;
+      els.modeProto.disabled = !!running;
+      if (els.modeGateway) els.modeGateway.disabled = !!running;
+    }
+
+    function setEzPill(health, turnstile) {
+      els.ezPill.classList.remove("online", "offline", "busy");
+      if (!health && !turnstile) {
+        els.ezText.textContent = "打码 —";
+        return;
+      }
+      const httpOk = !!(health && (health.http_ok || health.ok));
+      const embOk = !!(health && (health.embedded_ok || (health.embedded && health.embedded.ok)));
+      const anyOk = !!(httpOk || embOk || (turnstile && turnstile.any_ok));
+      if (anyOk) {
+        els.ezPill.classList.add(httpOk ? "online" : "busy");
+      } else {
+        els.ezPill.classList.add("offline");
+      }
+      const parts = [];
+      if (httpOk) {
+        parts.push(`外部在线 w${health.workers ?? "?"} a${health.active ?? 0}`);
+      } else {
+        parts.push("外部离线");
+      }
+      if (embOk) {
+        parts.push("内置可用");
+      } else {
+        parts.push("内置不可用");
+      }
+      if (turnstile && turnstile.route_label) {
+        parts.push(turnstile.route_label);
+      }
+      els.ezText.textContent = parts.join(" · ");
+    }
+
+    function updateTurnstileHint() {
+      if (!els.turnstileMode || !els.turnstileModeHint) return;
+      const m = els.turnstileMode.value || "auto";
+      const map = {
+        auto: "当前配置：auto — 优先外部 8191，不可用则走内置 turnstile_engine",
+        embedded: "当前配置：embedded — 仅内置 turnstile_engine（本进程 Chrome）",
+        http: "当前配置：http — 仅外部服务（默认 127.0.0.1:8191）",
+      };
+      els.turnstileModeHint.textContent = map[m] || map.auto;
+      if (els.ezBase) els.ezBase.disabled = m === "embedded";
+    }
+
+    
+
+    function applyStatus(st) {
+      if (!st) return;
+      setJobPill(!!st.running, !!st.stop_requested);
+      els.sTarget.textContent = String(st.target ?? 0);
+      els.sSuccess.textContent = String(st.success ?? 0);
+      els.sFail.textContent = String(st.fail ?? 0);
+      els.sMode.textContent = st.mode || state.mode;
+      if (els.sConc) els.sConc.textContent = String(st.concurrent ?? 1);
+      if (els.sActive) els.sActive.textContent = String(st.active_workers ?? 0);
+      els.sFile.textContent = st.accounts_file || "—";
+      els.sErr.textContent = st.last_error || "—";
+      if (st.settings && st.settings.ezsolver_api_base && !els.ezBase.dataset.touched) {
+        els.ezBase.value = st.settings.ezsolver_api_base;
+      }
+      if (st.settings && st.settings.ezsolver_timeout_sec != null && !els.ezTimeout.dataset.touched) {
+        els.ezTimeout.value = st.settings.ezsolver_timeout_sec;
+      }
+      if (st.settings && st.settings.turnstile_mode && els.turnstileMode && !els.turnstileMode.dataset.touched) {
+        els.turnstileMode.value = (st.settings.turnstile_mode === "gateway") ? "auto" : st.settings.turnstile_mode;
+        updateTurnstileHint();
+      }
+      if (st.settings) {
+        if (els.gwBase && st.settings.captcha_gateway_api_base && !els.gwBase.dataset.touched) {
+          els.gwBase.value = st.settings.captcha_gateway_api_base;
+        }
+        if (els.gwKey && st.settings.captcha_gateway_api_key && !els.gwKey.dataset.touched) {
+          els.gwKey.value = st.settings.captcha_gateway_api_key;
+        }
+        if (els.gwTimeout && st.settings.captcha_gateway_timeout_sec != null && !els.gwTimeout.dataset.touched) {
+          els.gwTimeout.value = st.settings.captcha_gateway_timeout_sec;
+        }
+        if (els.gwSslVerify && st.settings.captcha_gateway_ssl_verify != null && !els.gwSslVerify.dataset.touched) {
+          els.gwSslVerify.checked = !!st.settings.captcha_gateway_ssl_verify;
+        }
+        if (els.ezSitekeyGw && st.settings.ezsolver_sitekey && !els.ezSitekeyGw.dataset.touched) {
+          els.ezSitekeyGw.value = st.settings.ezsolver_sitekey;
+        }
+      }
+      if (st.turnstile) {
+        if (els.sTsMode) els.sTsMode.textContent = st.turnstile.mode || "auto";
+        if (els.sTsRoute) els.sTsRoute.textContent = st.turnstile.route_label || "—";
+      }
+      if (st.protocol) {
+        const ready = st.protocol.pure_api_ready ? "yes" : "no";
+        const fb = st.protocol.protocol_fallback_browser ? "on" : "off";
+        const sk = (st.protocol.default_sitekey || "").slice(0, 24);
+        const tm = st.protocol.turnstile_mode || (st.turnstile && st.turnstile.mode) || "auto";
+        if (els.protoHint) {
+          els.protoHint.textContent = `pure HTTP: ${ready} · browser fallback: ${fb} · 打码=${tm} · sitekey: ${sk || "—"}`;
+        }
+        if (st.protocol.default_sitekey && !els.ezSitekey.dataset.touched) {
+          els.ezSitekey.value = st.protocol.default_sitekey;
+        }
+      }
+      setEzPill(st.ezsolver, st.turnstile);
+    }
+
+    async function api(path, opts) {
+      const res = await fetch(path, opts);
+      let data = {};
+      try { data = await res.json(); } catch {}
+      if (!res.ok) {
+        const err = (data && data.error) || `HTTP ${res.status}`;
+        throw new Error(err);
+      }
+      return data;
+    }
+
+    async function refreshStatus() {
+      try {
+        const st = await api("/api/status");
+        applyStatus(st);
+      } catch (e) {
+        els.jobText.textContent = "控制台异常";
+      }
+    }
+
+    async function refreshLogs() {
+      try {
+        const data = await api(`/api/logs?after=${state.lastLogId}&limit=400`);
+        appendLogs(data.items || []);
+      } catch {}
+    }
+
+    async function startJob() {
+      const count = Math.max(1, Number(els.count.value) || 1);
+      let concurrent = 1;
+      if (state.mode === "protocol" || state.mode === "gateway") {
+        concurrent = Math.max(1, Math.min(20, Number(els.concurrent && els.concurrent.value) || 1));
+      }
+      const body = { mode: state.mode, count, concurrent };
+      if (state.mode === "ezsolver" || state.mode === "protocol") {
+        body.ezsolver_api_base = (els.ezBase && els.ezBase.value.trim()) || "http://127.0.0.1:8191";
+        body.ezsolver_timeout_sec = Math.max(15, Number(els.ezTimeout && els.ezTimeout.value) || 90);
+        body.ezsolver_prefer_existing = !!(els.ezPrefer && els.ezPrefer.checked);
+        body.ezsolver_confirm_with_legacy = !!(els.ezConfirm && els.ezConfirm.checked);
+        body.turnstile_mode = (els.turnstileMode && els.turnstileMode.value) || "auto";
+        if (body.turnstile_mode === "gateway") body.turnstile_mode = "auto";
+        const sk = (els.ezSitekey && els.ezSitekey.value.trim()) || "";
+        if (sk) body.ezsolver_sitekey = sk;
+      }
+      if (state.mode === "protocol") {
+        body.protocol_fallback_browser = !!(els.protoFallback && els.protoFallback.checked);
+      }
+      if (state.mode === "gateway") {
+        body.turnstile_mode = "gateway";
+        body.captcha_gateway_api_base = (els.gwBase && els.gwBase.value.trim()) || "https://sub.aixiangshu.com";
+        body.captcha_gateway_api_key = (els.gwKey && els.gwKey.value.trim()) || "";
+        body.captcha_gateway_timeout_sec = Math.max(15, Number(els.gwTimeout && els.gwTimeout.value) || 120);
+        body.captcha_gateway_ssl_verify = !!(els.gwSslVerify && els.gwSslVerify.checked);
+        body.ezsolver_timeout_sec = body.captcha_gateway_timeout_sec;
+        const sk = (els.ezSitekeyGw && els.ezSitekeyGw.value.trim()) || "";
+        if (sk) body.ezsolver_sitekey = sk;
+        body.protocol_fallback_browser = !!(els.protoFallbackGw && els.protoFallbackGw.checked);
+      }
+      els.logbox.innerHTML = "";
+      state.lastLogId = 0;
+      try {
+        await api("/api/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        await refreshStatus();
+        await refreshLogs();
+      } catch (e) {
+        appendLogs([{ id: state.lastLogId + 1, ts: "--:--:--", message: `[!] 启动失败: ${e.message}` }]);
+      }
+    }
+
+    async function stopJob() {
+      try {
+        await api("/api/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        await refreshStatus();
+      } catch (e) {
+        appendLogs([{ id: state.lastLogId + 1, ts: "--:--:--", message: `[!] 停止失败: ${e.message}` }]);
+      }
+    }
+
+    async function checkHealth() {
+      const lines = [];
+      try {
+        if (state.mode === "gateway") {
+          const base = encodeURIComponent((els.gwBase && els.gwBase.value.trim()) || "https://sub.aixiangshu.com");
+          const key = encodeURIComponent((els.gwKey && els.gwKey.value.trim()) || "");
+          const verify = (els.gwSslVerify && els.gwSslVerify.checked) ? "1" : "0";
+          const h = await api(`/api/captcha-gateway/health?base=${base}&key=${key}&verify=${verify}`);
+          const ok = !!h.ok;
+          setEzPill({ ok, http_ok: ok, base_url: h.base_url }, {
+            mode: "gateway",
+            any_ok: ok,
+            route_label: "Captcha Gateway",
+          });
+          lines.push(ok
+            ? `[*] Captcha Gateway 就绪 status=${h.status || "ok"} base=${h.base_url || ""}`
+            : `[!] Captcha Gateway 未就绪: ${h.error || h.status || "down"}`);
+          if (els.gwHint) els.gwHint.textContent = ok ? `Gateway: ${h.status || "ok"}` : `Gateway: ${h.error || "down"}`;
+        } else {
+          const base = encodeURIComponent((els.ezBase && els.ezBase.value.trim()) || "http://127.0.0.1:8191");
+          const mode = (els.turnstileMode && els.turnstileMode.value) || "auto";
+          const h = await api(`/api/ezsolver/health?base=${base}`);
+          const httpOk = !!(h.http_ok || h.ok);
+          const embOk = !!(h.embedded_ok || (h.embedded && h.embedded.ok));
+          setEzPill(h, {
+            mode,
+            any_ok: httpOk || embOk,
+            route_label: mode === "embedded" ? "内置" : (mode === "http" ? "外部" : "自动"),
+          });
+          lines.push(httpOk
+            ? `[*] 外部打码在线 ${h.base_url || ""} workers=${h.workers} active=${h.active}`
+            : `[!] 外部打码离线: ${h.error || h.status || "down"}`);
+          if (embOk) lines.push(`[*] 内置 turnstile_engine 可用`);
+          else lines.push(`[!] 内置引擎不可用`);
+          lines.push(`[*] 当前本地 TURNSTILE_MODE=${mode}`);
+        }
+        const ts = new Date().toTimeString().slice(0, 8);
+        appendLogs(lines.map((message, i) => ({ id: state.lastLogId + 1 + i, ts, message })));
+      } catch (e) {
+        setEzPill({ ok: false, error: e.message }, null);
+        appendLogs([{
+          id: state.lastLogId + 1,
+          ts: new Date().toTimeString().slice(0, 8),
+          message: `[!] 打码检测失败: ${e.message}`,
+        }]);
+      }
+    }
+
+    els.modeLegacy.addEventListener("click", () => setMode("legacy"));
+    els.modeEz.addEventListener("click", () => setMode("ezsolver"));
+    els.modeProto.addEventListener("click", () => setMode("protocol"));
+    if (els.modeGateway) {
+      els.modeGateway.addEventListener("click", () => setMode("gateway"));
+    } else {
+      console.warn("[ui] modeGateway button not found");
+    }
+    els.btnStart.addEventListener("click", startJob);
+    els.btnStop.addEventListener("click", stopJob);
+    els.btnHealth.addEventListener("click", checkHealth);
+    els.btnClearLog.addEventListener("click", async () => {
+      try { await api("/api/logs/clear", { method: "POST", body: "{}" }); } catch {}
+      els.logbox.innerHTML = "";
+      state.lastLogId = 0;
+    });
+    els.btnPauseLog.addEventListener("click", () => {
+      state.autoScroll = !state.autoScroll;
+      els.btnPauseLog.textContent = state.autoScroll ? "暂停滚底" : "继续滚底";
+    });
+    if (els.ezBase) els.ezBase.addEventListener("input", () => { els.ezBase.dataset.touched = "1"; });
+    if (els.turnstileMode) {
+      els.turnstileMode.addEventListener("change", () => {
+        els.turnstileMode.dataset.touched = "1";
+        updateTurnstileHint();
+      });
+    }
+
+    if (els.ezTimeout) els.ezTimeout.addEventListener("input", () => { els.ezTimeout.dataset.touched = "1"; });
+    if (els.ezSitekey) els.ezSitekey.addEventListener("input", () => { els.ezSitekey.dataset.touched = "1"; });
+    if (els.gwBase) els.gwBase.addEventListener("input", () => { els.gwBase.dataset.touched = "1"; });
+    if (els.gwKey) els.gwKey.addEventListener("input", () => { els.gwKey.dataset.touched = "1"; });
+    if (els.gwTimeout) els.gwTimeout.addEventListener("input", () => { els.gwTimeout.dataset.touched = "1"; });
+    if (els.ezSitekeyGw) els.ezSitekeyGw.addEventListener("input", () => { els.ezSitekeyGw.dataset.touched = "1"; });
+
+    setMode("legacy");
+    updateTurnstileHint();
+    refreshStatus();
+    refreshLogs();
+    state.pollTimer = setInterval(() => {
+      refreshStatus();
+      refreshLogs();
+    }, 1200);
+  </script>
+</body>
+</html>

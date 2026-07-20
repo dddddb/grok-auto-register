@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CPA 账号存活检测</title>
+<style>
+  :root {
+    --bg: #12151a;
+    --panel: #1a1f27;
+    --border: #2a3340;
+    --text: #e6edf3;
+    --muted: #8b98a8;
+    --accent: #3d8bfd;
+    --good: #3fb950;
+    --bad: #f85149;
+    --warn: #d29922;
+    --row-hover: #222933;
+    --sel: #1f3a5f;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg); color: var(--text);
+    font: 13px/1.45 "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
+    padding: 10px 14px; border-bottom: 1px solid var(--border);
+    background: var(--panel); position: sticky; top: 0; z-index: 10;
+  }
+  header h1 {
+    margin: 0; font-size: 15px; font-weight: 600; white-space: nowrap;
+  }
+  .meta {
+    color: var(--muted); font-size: 12px; min-width: 0; flex: 1;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .stats { display: flex; gap: 10px; flex-wrap: wrap; }
+  .stat {
+    background: #0f1318; border: 1px solid var(--border); border-radius: 6px;
+    padding: 2px 8px; font-variant-numeric: tabular-nums;
+  }
+  .stat b { color: var(--text); }
+  .stat.alive b { color: var(--good); }
+  .stat.dead b { color: var(--bad); }
+  .stat.unk b { color: var(--warn); }
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    padding: 10px 14px; border-bottom: 1px solid var(--border); background: #151a21;
+  }
+  .toolbar .group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .sep { width: 1px; height: 22px; background: var(--border); margin: 0 2px; }
+  input[type="text"], input[type="password"], input[type="number"], select {
+    background: #0f1318; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 8px; height: 30px;
+  }
+  input[type="text"] { min-width: 180px; }
+  input[type="number"] { width: 64px; }
+  label.chk {
+    display: inline-flex; align-items: center; gap: 4px; color: var(--muted);
+    user-select: none; white-space: nowrap;
+  }
+  button {
+    height: 30px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border);
+    background: #243044; color: var(--text); cursor: pointer; font-size: 12px;
+  }
+  button:hover { background: #2d3c55; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: #1f4b8f; border-color: #2a5fad; }
+  button.primary:hover { background: #2659a8; }
+  button.danger { background: #5a1e1e; border-color: #8b2e2e; }
+  button.danger:hover { background: #732626; }
+  .progress {
+    display: none; padding: 6px 14px; border-bottom: 1px solid var(--border);
+    color: var(--muted); font-size: 12px;
+  }
+  .progress.show { display: block; }
+  .progress .bar {
+    height: 4px; background: #0f1318; border-radius: 2px; margin-top: 4px; overflow: hidden;
+  }
+  .progress .bar > i {
+    display: block; height: 100%; width: 0%; background: var(--accent); transition: width .2s;
+  }
+  main { padding: 0; overflow: auto; max-height: calc(100vh - 180px); }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  thead th {
+    position: sticky; top: 0; background: #1c222c; z-index: 5;
+    text-align: left; font-weight: 600; font-size: 11px; color: var(--muted);
+    border-bottom: 1px solid var(--border); padding: 7px 8px;
+  }
+  tbody td {
+    border-bottom: 1px solid #1e2530; padding: 6px 8px; vertical-align: middle;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  tbody tr:hover { background: var(--row-hover); }
+  tbody tr.selected { background: var(--sel); }
+  tbody tr.dead { opacity: 0.92; }
+  .col-ck { width: 36px; text-align: center; }
+  .col-status { width: 88px; }
+  .col-email { width: 28%; }
+  .col-flags { width: 120px; }
+  .col-time { width: 150px; }
+  .col-err { width: auto; }
+  .col-act { width: 130px; }
+  .badge {
+    display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 11px;
+    border: 1px solid var(--border); font-weight: 600;
+  }
+  .badge.alive { color: var(--good); border-color: #2a6b3a; background: #13261a; }
+  .badge.dead { color: var(--bad); border-color: #7a2a2a; background: #2a1414; }
+  .badge.unk { color: var(--warn); border-color: #6b5420; background: #2a2414; }
+  .badge.off { color: var(--muted); }
+  .flags span {
+    display: inline-block; font-size: 10px; color: var(--muted);
+    border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; margin-right: 2px;
+  }
+  .flags .g45 { color: var(--good); border-color: #2a6b3a; }
+  .flags .rf { color: var(--accent); border-color: #2a5fad; }
+  .err { color: #c9a0a0; font-size: 11px; }
+  .row-btns { display: flex; gap: 4px; }
+  .row-btns button { height: 24px; padding: 0 6px; font-size: 11px; }
+  .pager {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 8px 14px; border-top: 1px solid var(--border); background: #151a21;
+  }
+  .pager .left, .pager .right { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .pager .info { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .pager input.page-jump { width: 52px; text-align: center; }
+  footer {
+    padding: 6px 14px; border-top: 1px solid var(--border); color: var(--muted);
+    font-size: 11px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .toast {
+    position: fixed; right: 14px; bottom: 14px; max-width: 380px;
+    background: #243044; border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 12px; box-shadow: 0 8px 24px rgba(0,0,0,.4);
+    display: none; z-index: 50;
+  }
+  .toast.show { display: block; }
+  .toast.error { border-color: #8b2e2e; }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>CPA 账号存活检测</h1>
+  <div class="meta" id="authDirMeta">CPA：…</div>
+  <div class="stats">
+    <span class="stat">合计 <b id="stTotal">0</b></span>
+    <span class="stat alive">存活 <b id="stAlive">0</b></span>
+    <span class="stat dead">失效 <b id="stDead">0</b></span>
+    <span class="stat unk">未测 <b id="stUnk">0</b></span>
+    <span class="stat">已选 <b id="stSel">0</b></span>
+  </div>
+</header>
+
+<div class="toolbar">
+  <div class="group">
+    <input type="text" id="cpaBase" placeholder="CPA 地址 如 http://127.0.0.1:8317" style="min-width:260px" />
+    <input type="password" id="mgmtKey" placeholder="Management Key" style="min-width:160px" autocomplete="off" />
+    <label class="chk"><input type="checkbox" id="insecureTls" /> 忽略TLS</label>
+    <button id="btnReload" class="primary">重新加载</button>
+  </div>
+  <div class="sep"></div>
+  <div class="group">
+    <input type="text" id="q" placeholder="筛选邮箱 / 文件名…" />
+    <select id="filterStatus">
+      <option value="all">全部状态</option>
+      <option value="alive">仅存活</option>
+      <option value="dead">仅失效</option>
+      <option value="unknown">仅未测</option>
+      <option value="disabled">仅禁用</option>
+    </select>
+    <label class="chk">每页
+      <select id="pageSize">
+        <option value="12" selected>12</option>
+        <option value="24">24</option>
+        <option value="48">48</option>
+        <option value="100">100</option>
+      </select>
+    </label>
+  </div>
+  <div class="sep"></div>
+  <div class="group">
+    <label class="chk"><input type="checkbox" id="autoRefresh" checked /> 自动刷新令牌</label>
+    <label class="chk"><input type="checkbox" id="writeBack" checked /> 写回 CPA</label>
+    <label class="chk">并发 <input type="number" id="workers" value="8" min="1" max="32" /></label>
+  </div>
+  <div class="sep"></div>
+  <div class="group">
+    <button id="btnProbePage" class="primary">检测本页</button>
+    <button id="btnProbeAllPaged">分页检测全部</button>
+    <button id="btnProbeAll">一次检测全部</button>
+    <button id="btnProbeSel">检测选中</button>
+    <button id="btnDelSel" class="danger">删除选中</button>
+    <button id="btnDelDead" class="danger">删除全部失效</button>
+  </div>
+</div>
+
+<div class="progress" id="progress">
+  <div id="progressText">检测中…</div>
+  <div class="bar"><i id="progressBar"></i></div>
+</div>
+
+<main>
+  <table>
+    <thead>
+      <tr>
+        <th class="col-ck"><input type="checkbox" id="ckAll" title="全选当前页" /></th>
+        <th class="col-status">状态</th>
+        <th class="col-email">邮箱</th>
+        <th class="col-flags">标记</th>
+        <th class="col-time">过期时间</th>
+        <th class="col-time">上次刷新</th>
+        <th class="col-err">详情</th>
+        <th class="col-act">操作</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+  <div class="empty" id="empty" style="display:none">暂无账号。请填写 CPA 地址与 Management Key 后点击「重新加载」。</div>
+</main>
+
+<div class="pager">
+  <div class="left">
+    <span class="info" id="pageInfo">第 0 / 0 页 · 显示 0–0 / 共 0</span>
+  </div>
+  <div class="right">
+    <button id="btnFirst" title="首页">«</button>
+    <button id="btnPrev" title="上一页">上一页</button>
+    <span class="info">跳至</span>
+    <input class="page-jump" type="number" id="pageJump" min="1" value="1" />
+    <button id="btnGoPage">Go</button>
+    <button id="btnNext" title="下一页">下一页</button>
+    <button id="btnLast" title="末页">»</button>
+  </div>
+</div>
+
+<footer>
+  <span id="footLeft">就绪</span>
+  <span>通过 CPA 管理接口列表/删除；测活=下载认证后调上游聊天接口；写回=刷新后 POST 回 CPA</span>
+</footer>
+<div class="toast" id="toast"></div>
+
+<script>
+const state = {
+  accounts: [],
+  selected: new Set(),
+  probing: false,
+  pollTimer: null,
+  page: 1,
+  cancelPaged: false,
+};
+
+const $ = (id) => document.getElementById(id);
+
+function toast(msg, isErr) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.className = "toast show" + (isErr ? " error" : "");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.className = "toast"; }, 3200);
+}
+
+function statusOf(a) {
+  if (a.probe && typeof a.probe.alive === "boolean") {
+    return a.probe.alive ? "alive" : "dead";
+  }
+  return "unknown";
+}
+
+function pageSize() {
+  const n = parseInt($("pageSize").value, 10);
+  return n > 0 ? n : 12;
+}
+
+function filtered() {
+  const q = ($("q").value || "").trim().toLowerCase();
+  const fs = $("filterStatus").value;
+  return state.accounts.filter((a) => {
+    if (fs === "alive" && statusOf(a) !== "alive") return false;
+    if (fs === "dead" && statusOf(a) !== "dead") return false;
+    if (fs === "unknown" && statusOf(a) !== "unknown") return false;
+    if (fs === "disabled" && !a.disabled) return false;
+    if (!q) return true;
+    const hay = ((a.email || "") + " " + (a.filename || "")).toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+function totalPages(list) {
+  const ps = pageSize();
+  return Math.max(1, Math.ceil((list.length || 0) / ps) || 1);
+}
+
+function ensurePage(list) {
+  const tp = totalPages(list);
+  if (state.page > tp) state.page = tp;
+  if (state.page < 1) state.page = 1;
+  return tp;
+}
+
+function pageSlice(list) {
+  const ps = pageSize();
+  const tp = ensurePage(list);
+  const start = (state.page - 1) * ps;
+  return {
+    rows: list.slice(start, start + ps),
+    start,
+    end: Math.min(start + ps, list.length),
+    total: list.length,
+    tp,
+    ps,
+  };
+}
+
+function updateStats() {
+  const list = state.accounts;
+  let alive = 0, dead = 0, unk = 0;
+  for (const a of list) {
+    const s = statusOf(a);
+    if (s === "alive") alive++;
+    else if (s === "dead") dead++;
+    else unk++;
+  }
+  $("stTotal").textContent = list.length;
+  $("stAlive").textContent = alive;
+  $("stDead").textContent = dead;
+  $("stUnk").textContent = unk;
+  $("stSel").textContent = state.selected.size;
+}
+
+function updatePager(meta) {
+  const { start, end, total, tp } = meta;
+  const shown = total === 0 ? "显示 0–0" : `显示 ${start + 1}–${end}`;
+  $("pageInfo").textContent = `第 ${state.page} / ${tp} 页 · ${shown} / 共 ${total}`;
+  $("pageJump").value = String(state.page);
+  $("pageJump").max = String(tp);
+  $("btnFirst").disabled = state.page <= 1 || state.probing;
+  $("btnPrev").disabled = state.page <= 1 || state.probing;
+  $("btnNext").disabled = state.page >= tp || state.probing;
+  $("btnLast").disabled = state.page >= tp || state.probing;
+}
+
+function render() {
+  const list = filtered();
+  const meta = pageSlice(list);
+  const rows = meta.rows;
+  const tb = $("tbody");
+  tb.innerHTML = "";
+  $("empty").style.display = list.length ? "none" : "block";
+
+  for (const a of rows) {
+    const st = statusOf(a);
+    const tr = document.createElement("tr");
+    if (state.selected.has(a.filename)) tr.classList.add("selected");
+    if (st === "dead") tr.classList.add("dead");
+
+    const badge =
+      st === "alive" ? '<span class="badge alive">存活</span>' :
+      st === "dead" ? '<span class="badge dead">失效</span>' :
+      '<span class="badge unk">未测</span>';
+
+    const flags = [];
+    if (a.disabled) flags.push("<span>已禁用</span>");
+    if (a.probe && a.probe.has_grok_45) flags.push('<span class="g45">grok-4.5</span>');
+    if (a.probe && a.probe.refreshed) flags.push('<span class="rf">已刷新</span>');
+    if (!a.has_refresh_token) flags.push("<span>无刷新令牌</span>");
+
+    let detail = "";
+    if (a.probe) {
+      if (a.probe.alive) {
+        const bits = [];
+        if (a.probe.model_ids && a.probe.model_ids.length)
+          bits.push("模型：" + a.probe.model_ids.slice(0, 4).join(", "));
+        if (a.probe.deep && a.probe.deep.text)
+          bits.push("对话：" + a.probe.deep.text);
+        else bits.push("聊天可用");
+        detail = bits.join(" · ");
+      } else if (a.probe.error) {
+        detail = a.probe.error;
+      } else if (a.probe.deep && a.probe.deep.error) {
+        detail = a.probe.deep.error;
+      } else if (a.probe.status) {
+        detail = "HTTP " + a.probe.status;
+      }
+      if (a.probe.reason === "permission_denied" && !detail.includes("权限")) {
+        detail = "聊天权限被拒（permission-denied），账号已不可用";
+      }
+    }
+
+    tr.innerHTML =
+      `<td class="col-ck"><input type="checkbox" data-fn="${esc(a.filename)}" ${state.selected.has(a.filename) ? "checked" : ""} /></td>` +
+      `<td class="col-status">${badge}</td>` +
+      `<td class="col-email" title="${esc(a.filename)}">${esc(a.email || a.filename)}</td>` +
+      `<td class="col-flags flags">${flags.join("") || '<span class="badge off">—</span>'}</td>` +
+      `<td class="col-time" title="${esc(a.expired || "")}">${esc(a.expired || "—")}</td>` +
+      `<td class="col-time">${esc(a.last_refresh || "—")}</td>` +
+      `<td class="col-err err" title="${esc(detail)}">${esc(detail || "—")}</td>` +
+      `<td class="col-act"><div class="row-btns">` +
+      `<button data-act="probe" data-fn="${esc(a.filename)}">检测</button>` +
+      `<button data-act="del" data-fn="${esc(a.filename)}" class="danger">删除</button>` +
+      `</div></td>`;
+
+    tb.appendChild(tr);
+  }
+
+  updateStats();
+  updatePager(meta);
+  $("ckAll").checked = rows.length > 0 && rows.every((a) => state.selected.has(a.filename));
+  $("ckAll").indeterminate = rows.some((a) => state.selected.has(a.filename)) && !$("ckAll").checked;
+}
+
+function esc(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+async function api(path, opts) {
+  const res = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...opts,
+  });
+  let data = null;
+  try { data = await res.json(); } catch (_) { data = null; }
+  if (!res.ok) {
+    const err = (data && (data.error || data.message)) || res.statusText;
+    throw new Error(err || ("HTTP " + res.status));
+  }
+  return data;
+}
+
+async function reloadAccounts() {
+  $("footLeft").textContent = "加载中…";
+  const data = await api("/api/accounts", {
+    method: "POST",
+    body: JSON.stringify(cpaConfigBody()),
+  });
+  state.accounts = data.accounts || [];
+  const names = new Set(state.accounts.map((a) => a.filename));
+  for (const f of [...state.selected]) if (!names.has(f)) state.selected.delete(f);
+  if (data.cpa_base) $("cpaBase").value = data.cpa_base;
+  $("authDirMeta").textContent = `CPA：${data.cpa_base || $("cpaBase").value} · 共 ${data.count} 个认证`;
+  $("footLeft").textContent = `已加载 ${data.count} 个账号`;
+  ensurePage(filtered());
+  render();
+}
+
+async function loadConfig() {
+  const cfg = await api("/api/config");
+  if (cfg.cpa_base) $("cpaBase").value = cfg.cpa_base;
+  $("insecureTls").checked = !!cfg.insecure_tls;
+  const reach = cfg.reachable ? "在线" : ("离线" + (cfg.reach_error ? " " + cfg.reach_error : ""));
+  $("authDirMeta").textContent = `CPA：${cfg.cpa_base || "—"} · ${reach} · 共 ${cfg.account_count || 0} 个认证`;
+}
+
+function setProbing(on, text) {
+  state.probing = on;
+  $("progress").classList.toggle("show", on);
+  [
+    "btnProbePage", "btnProbeAllPaged", "btnProbeAll", "btnProbeSel",
+    "btnDelSel", "btnDelDead", "btnReload",
+  ].forEach((id) => { $(id).disabled = on; });
+  if (text) $("progressText").textContent = text;
+  if (!on) {
+    $("progressBar").style.width = "0%";
+    if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+    updatePager(pageSlice(filtered()));
+  }
+}
+
+function applyProbeResults(results) {
+  if (!results) return;
+  for (const a of state.accounts) {
+    if (results[a.filename]) a.probe = results[a.filename];
+  }
+  render();
+}
+
+async function pollProgress() {
+  try {
+    const snap = await api("/api/last-probe");
+    const total = snap.total || 0;
+    const done = snap.done || 0;
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    $("progressBar").style.width = pct + "%";
+    applyProbeResults(snap.results);
+  } catch (_) { /* ignore */ }
+}
+
+function cpaConfigBody(extra) {
+  const body = Object.assign({
+    cpa_base: $("cpaBase").value.trim() || undefined,
+    management_key: $("mgmtKey").value,
+    insecure_tls: $("insecureTls").checked,
+  }, extra || {});
+  return body;
+}
+
+function probePayload(filenames) {
+  const payload = cpaConfigBody({
+    auto_refresh: $("autoRefresh").checked,
+    write_back: $("writeBack").checked,
+    deep: true,
+    workers: parseInt($("workers").value, 10) || 8,
+  });
+  if (filenames) payload.filenames = filenames;
+  return payload;
+}
+
+/** Probe a list of filenames (one API batch). */
+async function runProbe(filenames, opts = {}) {
+  if (state.probing && !opts.nested) return null;
+  const nested = !!opts.nested;
+  if (!nested) {
+    setProbing(true, opts.label || "检测中…");
+    state.pollTimer = setInterval(pollProgress, 600);
+  }
+  try {
+    if (opts.progressText) $("progressText").textContent = opts.progressText;
+    const out = await api("/api/probe", {
+      method: "POST",
+      body: JSON.stringify(probePayload(filenames)),
+    });
+    applyProbeResults(out.results);
+    if (!nested) {
+      await reloadAccounts();
+      applyProbeResults(out.results);
+      toast(`检测完成：存活 ${out.alive} / 失效 ${out.dead}（耗时 ${out.elapsed_sec}s）`);
+      $("footLeft").textContent = `检测 ${out.total} · 存活 ${out.alive} · 失效 ${out.dead} · ${out.elapsed_sec}s`;
+    }
+    return out;
+  } catch (e) {
+    if (!nested) {
+      toast(String(e.message || e), true);
+      $("footLeft").textContent = "检测失败";
+    }
+    throw e;
+  } finally {
+    if (!nested) setProbing(false);
+  }
+}
+
+/** Probe all filtered accounts page by page. */
+async function runProbePaged() {
+  if (state.probing) return;
+  const list = filtered();
+  if (!list.length) { toast("没有可检测的账号", true); return; }
+
+  const ps = pageSize();
+  const pages = Math.ceil(list.length / ps);
+  state.cancelPaged = false;
+  setProbing(true, `分页检测 1/${pages}…`);
+  state.pollTimer = setInterval(pollProgress, 600);
+
+  let alive = 0, dead = 0, total = 0, t0 = Date.now();
+  try {
+    for (let p = 1; p <= pages; p++) {
+      if (state.cancelPaged) break;
+      state.page = p;
+      render();
+      const start = (p - 1) * ps;
+      const batch = list.slice(start, start + ps).map((a) => a.filename);
+      $("progressText").textContent = `分页检测 ${p}/${pages}（本页 ${batch.length} 个，共 ${list.length}）…`;
+      $("progressBar").style.width = Math.round(((p - 1) / pages) * 100) + "%";
+      const out = await api("/api/probe", {
+        method: "POST",
+        body: JSON.stringify(probePayload(batch)),
+      });
+      applyProbeResults(out.results);
+      alive += out.alive || 0;
+      dead += out.dead || 0;
+      total += out.total || 0;
+      $("progressBar").style.width = Math.round((p / pages) * 100) + "%";
+    }
+    await reloadAccounts();
+    const sec = ((Date.now() - t0) / 1000).toFixed(1);
+    toast(`分页检测完成：存活 ${alive} / 失效 ${dead}（${total} 个，${sec}s）`);
+    $("footLeft").textContent = `分页检测 ${total} · 存活 ${alive} · 失效 ${dead} · ${sec}s`;
+  } catch (e) {
+    toast(String(e.message || e), true);
+    $("footLeft").textContent = "分页检测失败";
+  } finally {
+    setProbing(false);
+  }
+}
+
+async function deleteFilenames(filenames) {
+  if (!filenames.length) return;
+  if (!confirm(`确定从 CPA 删除 ${filenames.length} 个认证文件？\n此操作不可恢复。`)) return;
+  try {
+    const out = await api("/api/delete", {
+      method: "POST",
+      body: JSON.stringify(cpaConfigBody({ filenames })),
+    });
+    for (const f of out.deleted || []) state.selected.delete(f);
+    toast(`已删除 ${(out.deleted || []).length} 个文件`);
+    await reloadAccounts();
+  } catch (e) {
+    toast(String(e.message || e), true);
+  }
+}
+
+function goPage(n) {
+  const list = filtered();
+  const tp = totalPages(list);
+  state.page = Math.min(tp, Math.max(1, n | 0));
+  render();
+}
+
+$("btnReload").onclick = () => reloadAccounts().catch((e) => toast(String(e.message || e), true));
+$("q").oninput = () => { state.page = 1; render(); };
+$("filterStatus").onchange = () => { state.page = 1; render(); };
+$("pageSize").onchange = () => { state.page = 1; render(); };
+
+$("btnFirst").onclick = () => goPage(1);
+$("btnPrev").onclick = () => goPage(state.page - 1);
+$("btnNext").onclick = () => goPage(state.page + 1);
+$("btnLast").onclick = () => goPage(totalPages(filtered()));
+$("btnGoPage").onclick = () => goPage(parseInt($("pageJump").value, 10) || 1);
+$("pageJump").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") goPage(parseInt($("pageJump").value, 10) || 1);
+});
+
+$("ckAll").onchange = () => {
+  const rows = pageSlice(filtered()).rows;
+  if ($("ckAll").checked) rows.forEach((a) => state.selected.add(a.filename));
+  else rows.forEach((a) => state.selected.delete(a.filename));
+  render();
+};
+$("tbody").addEventListener("change", (ev) => {
+  const t = ev.target;
+  if (t && t.matches('input[type="checkbox"][data-fn]')) {
+    const fn = t.getAttribute("data-fn");
+    if (t.checked) state.selected.add(fn); else state.selected.delete(fn);
+    updateStats();
+    t.closest("tr")?.classList.toggle("selected", t.checked);
+  }
+});
+$("tbody").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("button[data-act]");
+  if (!btn) return;
+  const fn = btn.getAttribute("data-fn");
+  const act = btn.getAttribute("data-act");
+  if (act === "probe") runProbe([fn], { label: "检测 1 个…" });
+  if (act === "del") deleteFilenames([fn]);
+});
+
+$("btnProbePage").onclick = () => {
+  const rows = pageSlice(filtered()).rows;
+  if (!rows.length) { toast("本页没有账号", true); return; }
+  runProbe(rows.map((a) => a.filename), {
+    label: `检测本页 ${rows.length} 个…`,
+  });
+};
+$("btnProbeAllPaged").onclick = () => runProbePaged();
+$("btnProbeAll").onclick = () => {
+  const list = filtered();
+  if (!list.length) { toast("没有可检测的账号", true); return; }
+  // if filter active, only probe filtered; if all, pass null for server-side all
+  const allVisible = list.length === state.accounts.length
+    && $("filterStatus").value === "all"
+    && !($("q").value || "").trim();
+  runProbe(allVisible ? null : list.map((a) => a.filename), {
+    label: `一次检测全部 ${list.length} 个…`,
+  });
+};
+$("btnProbeSel").onclick = () => {
+  const list = [...state.selected];
+  if (!list.length) { toast("请先勾选账号", true); return; }
+  runProbe(list, { label: `检测选中 ${list.length} 个…` });
+};
+$("btnDelSel").onclick = () => {
+  const list = [...state.selected];
+  if (!list.length) { toast("请先勾选账号", true); return; }
+  deleteFilenames(list);
+};
+$("btnDelDead").onclick = () => {
+  const dead = state.accounts.filter((a) => statusOf(a) === "dead").map((a) => a.filename);
+  if (!dead.length) { toast("暂无失效账号（请先检测）", true); return; }
+  deleteFilenames(dead);
+};
+
+(async () => {
+  try {
+    await loadConfig();
+    await reloadAccounts();
+  } catch (e) {
+    toast(String(e.message || e), true);
+  }
+})();
+</script>
+</body>
+</html>

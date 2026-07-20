@@ -5,6 +5,7 @@ Produce CLIProxyAPI-compatible ``xai-<email>.json`` credentials.
 
 from .accounts import AccountLine, existing_cpa_emails, parse_accounts_file
 from .mint import mint_and_export
+from .http_confirm import approve_device_code_http, mint_tokens_http
 from .probe import probe_mini_response, probe_models
 from .schema import (
     CLIENT_ID,
@@ -37,6 +38,8 @@ __all__ = [
     "existing_cpa_emails",
     "expired_from_access_token",
     "mint_and_export",
+    "mint_tokens_http",
+    "approve_device_code_http",
     "parse_accounts_file",
     "probe_mini_response",
     "probe_models",

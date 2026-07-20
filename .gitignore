@@ -1,27 +1,40 @@
+# Python
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
+*.py[cod]
 .Python
 .venv/
 venv/
 env/
 
+# Secrets / runtime output
+config.json
+config.local.json
 accounts_*.txt
 mail_credentials.txt
+token.json
+tokens.txt
 *.txt
 !requirements.txt
 
-cpa_auths/
+# Auth dumps / exports
+cpa_auths*/
 screenshots/
+data/
+.browser_profiles/
+DrissionPage/
+autoPortData/
 
-config.json
-config.local.json
+# Local research / proxy dumps
+proxyip*.json
+cf_ip_search.json
+check_ip_visit.json
+ip_purity.json
 
+# Scratch / captcha dumps under .arts (keep settings.json)
+.arts/captcha_*.json
+
+# Logs & IDE
 *.log
 .DS_Store
 .idea/
 .vscode/
-DrissionPage/
-autoPortData/
-.browser_profiles/

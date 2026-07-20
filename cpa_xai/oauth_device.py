@@ -159,41 +159,96 @@ class OAuthDeviceError(RuntimeError):
     pass
 
 
+def _is_device_code_rate_limit(status: int, body: Any) -> bool:
+    if int(status) == 429:
+        return True
+    if not isinstance(body, dict):
+        return False
+    err = str(body.get("error") or "").lower()
+    desc = str(body.get("error_description") or "").lower()
+    return err in ("slow_down", "rate_limit", "rate_limited", "too_many_requests") or (
+        "too many" in desc and "device" in desc
+    ) or "slow_down" in desc or "rate" in err and "limit" in err
+
+
 def request_device_code(
     *,
     client_id: str = CLIENT_ID,
     scope: str = SCOPE,
     timeout: float = 30.0,
     proxy: str | None = None,
+    log: LogFn | None = None,
+    cancel: Callable[[], bool] | None = None,
+    max_retries: int = 6,
+    base_wait_sec: float = 20.0,
 ) -> DeviceCodeSession:
-    status, body = _post_form(
-        DEVICE_CODE_URL,
-        {"client_id": client_id, "scope": scope},
-        timeout=timeout,
-        proxy=proxy,
-        retries=2,
-        retry_sleep=1.0,
-    )
-    if status != 200 or not isinstance(body, dict):
-        raise OAuthDeviceError(f"device code request failed HTTP {status}: {body!r}")
-    device_code = str(body.get("device_code") or "").strip()
-    user_code = str(body.get("user_code") or "").strip()
-    if not device_code or not user_code:
-        raise OAuthDeviceError(f"device code response missing fields: {body}")
-    vuri = str(body.get("verification_uri") or "https://accounts.x.ai/oauth2/device").strip()
-    vcomplete = str(
-        body.get("verification_uri_complete") or f"{vuri}?user_code={user_code}"
-    ).strip()
-    expires_in = int(body.get("expires_in") or 1800)
-    interval = max(int(body.get("interval") or 5), 1)
-    return DeviceCodeSession(
-        device_code=device_code,
-        user_code=user_code,
-        verification_uri=vuri,
-        verification_uri_complete=vcomplete,
-        expires_in=expires_in,
-        interval=interval,
-        raw=body,
+    """Request device code; back off on HTTP 429 / slow_down rate limits."""
+    log = log or _noop_log
+    attempts = max(1, int(max_retries))
+    last_status = 0
+    last_body: Any = None
+    for attempt in range(attempts):
+        if cancel and cancel():
+            raise OAuthDeviceError("已取消")
+        status, body = _post_form(
+            DEVICE_CODE_URL,
+            {"client_id": client_id, "scope": scope},
+            timeout=timeout,
+            proxy=proxy,
+            retries=1,
+            retry_sleep=1.0,
+        )
+        last_status, last_body = status, body
+        if status == 200 and isinstance(body, dict):
+            device_code = str(body.get("device_code") or "").strip()
+            user_code = str(body.get("user_code") or "").strip()
+            if not device_code or not user_code:
+                raise OAuthDeviceError(f"device code response missing fields: {body}")
+            vuri = str(
+                body.get("verification_uri") or "https://accounts.x.ai/oauth2/device"
+            ).strip()
+            vcomplete = str(
+                body.get("verification_uri_complete") or f"{vuri}?user_code={user_code}"
+            ).strip()
+            expires_in = int(body.get("expires_in") or 1800)
+            interval = max(int(body.get("interval") or 5), 1)
+            if attempt > 0:
+                log(f"设备码申请成功（重试第 {attempt + 1} 次）")
+            return DeviceCodeSession(
+                device_code=device_code,
+                user_code=user_code,
+                verification_uri=vuri,
+                verification_uri_complete=vcomplete,
+                expires_in=expires_in,
+                interval=interval,
+                raw=body,
+            )
+        if _is_device_code_rate_limit(status, body) and attempt + 1 < attempts:
+            # progressive backoff: 20, 35, 55, 80, 110...
+            wait = float(base_wait_sec) + 15.0 * attempt
+            # honor server-suggested interval if present
+            if isinstance(body, dict):
+                try:
+                    suggested = int(body.get("interval") or 0)
+                    if suggested > 0:
+                        wait = max(wait, float(suggested))
+                except Exception:
+                    pass
+            log(
+                f"设备码申请限流 HTTP {status} "
+                f"({body if isinstance(body, dict) else 'slow_down'}) "
+                f"— 等待 {wait:.0f}s 后重试 ({attempt + 1}/{attempts})"
+            )
+            # sleep in small slices so cancel can interrupt
+            end = time.time() + wait
+            while time.time() < end:
+                if cancel and cancel():
+                    raise OAuthDeviceError("已取消")
+                time.sleep(min(1.0, end - time.time()))
+            continue
+        break
+    raise OAuthDeviceError(
+        f"device code request failed HTTP {last_status}: {last_body!r}"
     )
 
 
@@ -222,7 +277,7 @@ def poll_device_token(
     max_net_streak = 20
     while time.time() < deadline:
         if cancel and cancel():
-            raise OAuthDeviceError("cancelled")
+            raise OAuthDeviceError("已取消")
         try:
             status, body = _post_form(
                 TOKEN_URL,

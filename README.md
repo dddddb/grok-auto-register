@@ -119,6 +119,9 @@ cp config.example.json config.json
 | `concurrent_count` | 并发 worker 数；`1` 为单浏览器顺序注册，`>1` 为多浏览器并发 |
 | `browser_restart_every` | 额外周期重启提示间隔（账号数）；**每个账号结束后仍会完整重启浏览器**，避免会话残留 |
 | `cpa_export_enabled` | 是否在注册成功后导出 CPA xAI 凭证 |
+| `cpa_auth_dir` | CPA 凭证输出目录（默认 `cpa_auths`） |
+| `cpa_auth_dir_append_date` | 是否自动在目录名后拼当天日期（默认 `true`；路径含占位符时不再追加） |
+| `cpa_auth_dir_date_format` | 自动日期后缀 strftime 格式（默认 `%m%d`，如 `cpa_auths-0714`） |
 | `cpa_mint_async` | 是否异步 mint CPA（默认 `true`：独立浏览器 + 后台线程，不阻塞下一号注册） |
 | `cpa_probe_after_write` | 写出 CPA 文件后是否探测接口可用性 |
 | `log_level` | 日志级别：`quiet` / `info`（默认）/ `debug`；`info` 会隐藏高频 `[Debug]` |
@@ -168,12 +171,6 @@ cp config.example.json config.json
 ```
 
 创建邮箱会使用 `x-admin-auth` 调用 `/admin/new_address`，后续收件仍使用接口返回的地址 JWT 调用 `/api/mails`。也就是说，admin 密码只用于创建邮箱，不用于读取邮箱邮件。
-
-可先用调试脚本验证 admin 创建接口：
-
-```bash
-python cf_mail_debug.py --api-base "https://你的-worker-api-域名" --auth-mode x-admin-auth --api-key "你的 ADMIN_PASSWORD" --create-path /admin/new_address --domain "你的收信域名.com"
-```
 
 ### Cloud Mail 随机地址模式
 
@@ -288,7 +285,7 @@ GUI 模式会打开 Tkinter 窗口，适合手动调整配置和观察日志。�
 
 - `accounts_*.txt`：成功账号、密码和 SSO token。
 - `mail_credentials.txt`：临时邮箱凭证。
-- `cpa_auths/`：CPA xAI 凭证 JSON（开启 `cpa_export_enabled` 时）。
+- `cpa_auths-MMDD/`：CPA xAI 凭证 JSON（开启 `cpa_export_enabled` 时；默认按日分子目录，如 `cpa_auths-0714/`）。
 - `.browser_profiles/`：并发 worker 临时浏览器 profile（运行中生成，已 gitignore）。
 - `*.log`：可选日志文件。
 
@@ -339,9 +336,12 @@ GUI 数量控件可能有上限。CLI 模式直接读取 `config.json` 中的 `r
 ├── grok_register_ttk.py   # 主程序（GUI/CLI 注册）
 ├── cpa_export.py          # CPA xAI 导出入口
 ├── cpa_xai/               # CPA mint / OAuth / schema
-├── cf_mail_debug.py       # Cloudflare 邮箱调试工具
+├── ezsolver_register/     # Web 控制台 / 协议任务调度
+├── protocol_register/     # 纯协议注册
+├── turnstile_engine/      # 内置 Turnstile 打码
+├── scripts/               # 辅助脚本
 ├── config.example.json    # 配置示例
-├── requirements.txt       # Python 依赖
+├── requirements.txt
 └── README.md
 ```
 

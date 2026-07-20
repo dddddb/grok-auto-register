@@ -65,6 +65,8 @@ DEFAULT_CONFIG = {
     "grok2api_remote_app_key": "",
     "cpa_export_enabled": True,
     "cpa_auth_dir": "cpa_auths",
+    "cpa_auth_dir_append_date": True,
+    "cpa_auth_dir_date_format": "%m%d",
     "cpa_proxy": "",
     "cpa_headless": False,
     "cpa_probe_after_write": True,
@@ -1448,22 +1450,47 @@ def get_oai_code(
 
 
 def extract_verification_code(text, subject=""):
-    if subject:
-        match = re.search(r"^([A-Z0-9]{3}-[A-Z0-9]{3})\s+xAI", subject, re.IGNORECASE)
+    """Extract xAI / OAI style verification codes from mail subject/body.
+
+    Prefer labeled / subject hyphen codes (e.g. RYA-GDS, K7P-3M9).
+    Numeric OTP is last resort so body noise like 333333 cannot win.
+    """
+    combined = f"{subject or ''}\n{text or ''}"
+
+    # Subject / labeled: "… confirmation code: RYA-GDS" or "RYA-GDS xAI"
+    labeled_hyphen = [
+        r"(?:verification|confirm(?:ation)?)\s+code(?:\s+is)?[:\s]+([A-Z0-9]{3}-[A-Z0-9]{3})",
+        r"(?:验证码|校验码|确认码)[为是:：\s]+([A-Z0-9]{3}-[A-Z0-9]{3})",
+        r"\b([A-Z0-9]{3}-[A-Z0-9]{3})\s+xAI\b",
+        r"^\s*([A-Z0-9]{3}-[A-Z0-9]{3})\s+xAI",
+    ]
+    for pattern in labeled_hyphen:
+        match = re.search(pattern, combined, re.IGNORECASE)
         if match:
-            return match.group(1)
-    match = re.search(r"\b([A-Z0-9]{3}-[A-Z0-9]{3})\b", text, re.IGNORECASE)
+            return match.group(1).upper()
+
+    # Bare uppercase hyphen token (xAI style). No IGNORECASE — avoid "per-100".
+    match = re.search(r"\b([A-Z0-9]{3}-[A-Z0-9]{3})\b", combined)
     if match:
         return match.group(1)
-    patterns = [
+
+    # Labeled numeric OTP
+    digit_patterns = [
         r"verification\s+code(?:\s+is)?[:\s]+(\d{4,8})",
-        r"your\s+code(?:\s+is)?[:\s]+(\d{4,8})",
+        r"your\s+(?:verification\s+)?code(?:\s+is)?[:\s]+(\d{4,8})",
         r"confirm(?:ation)?\s+code(?:\s+is)?[:\s]+(\d{4,8})",
+        r"(?:验证码|校验码|确认码)[为是:：\s]+(\d{4,8})",
+        r"code(?:\s+is)?[:\s]+(\d{4,8})",
     ]
-    for pattern in patterns:
-        match = re.search(pattern, text, re.IGNORECASE)
+    for pattern in digit_patterns:
+        match = re.search(pattern, combined, re.IGNORECASE)
         if match:
             return match.group(1)
+
+    match = re.search(r"(?<!\d)(\d{6})(?!\d)", combined)
+    if match:
+        return match.group(1)
+
     return None
 
 

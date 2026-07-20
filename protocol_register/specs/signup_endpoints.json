@@ -1,0 +1,62 @@
+﻿{
+  "version": 2,
+  "notes": "Pure HTTP signup is implemented in protocol_register/xai_http.py (grpc-web + Next server action). Browser fallback defaults off.",
+  "signup_url": "https://accounts.x.ai/sign-up?redirect=grok-com",
+  "default_sitekey": "0x4AAAAAAAhr9JGVDZbrZOo0",
+  "protocol_fallback_browser": false,
+  "server_action_id": "7f50061dd2f5b389a530e4a048d5fdf0c48d1d9259",
+  "steps": {
+    "bootstrap_page": {
+      "enabled": true,
+      "method": "GET",
+      "url": "https://accounts.x.ai/sign-up?redirect=grok-com",
+      "turnstile_required": false,
+      "description": "Warm cookies / extract sitekey"
+    },
+    "submit_email": {
+      "enabled": true,
+      "method": "POST",
+      "url": "https://accounts.x.ai/auth_mgmt.AuthManagement/CreateEmailValidationCode",
+      "headers": {
+        "content-type": "application/grpc-web+proto",
+        "x-grpc-web": "1"
+      },
+      "body_template": {},
+      "turnstile_required": false,
+      "description": "CreateEmailValidationCode grpc-web"
+    },
+    "submit_code": {
+      "enabled": true,
+      "method": "POST",
+      "url": "https://accounts.x.ai/auth_mgmt.AuthManagement/VerifyEmailValidationCode",
+      "headers": {
+        "content-type": "application/grpc-web+proto",
+        "x-grpc-web": "1"
+      },
+      "body_template": {},
+      "turnstile_required": false,
+      "description": "VerifyEmailValidationCode grpc-web"
+    },
+    "submit_profile": {
+      "enabled": true,
+      "method": "POST",
+      "url": "https://accounts.x.ai/sign-up",
+      "headers": {
+        "Next-Action": "7f50061dd2f5b389a530e4a048d5fdf0c48d1d9259",
+        "content-type": "text/plain;charset=UTF-8"
+      },
+      "body_template": {},
+      "turnstile_required": true,
+      "description": "Next.js server action create user + turnstile"
+    },
+    "exchange_sso": {
+      "enabled": false,
+      "method": "POST",
+      "url": "",
+      "headers": {},
+      "body_template": {},
+      "turnstile_required": false,
+      "description": "SSO extracted from Set-Cookie of server action"
+    }
+  }
+}

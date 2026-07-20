@@ -8,15 +8,75 @@ points at a directory that *contains* the `cpa_xai` package.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
 _REG_DIR = Path(__file__).resolve().parent
 _DEFAULT_OUT = _REG_DIR / "cpa_auths"
 _DEFAULT_CPA = Path("")  # empty = do not assume a machine-local CPA path
+
+
+def _expand_cpa_auth_date_tokens(raw: str, now: datetime | None = None) -> tuple[str, bool]:
+    """Replace date tokens in a path string. Returns (expanded, had_token)."""
+    now = now or datetime.now()
+    mapping = {
+        "{date}": now.strftime("%Y%m%d"),
+        "{yyyymmdd}": now.strftime("%Y%m%d"),
+        "{mmdd}": now.strftime("%m%d"),
+        "{yyyy-mm-dd}": now.strftime("%Y-%m-%d"),
+        "{yyyy}": now.strftime("%Y"),
+        "{mm}": now.strftime("%m"),
+        "{dd}": now.strftime("%d"),
+    }
+    had = any(tok in raw for tok in mapping)
+    for tok, val in mapping.items():
+        raw = raw.replace(tok, val)
+    return raw, had
+
+
+def resolve_cpa_auth_dir(cfg: dict | None = None) -> Path:
+    """Resolve cpa_auth_dir, optionally appending today's date.
+
+    Config:
+      - cpa_auth_dir: base path or template (relative paths are under project root)
+      - cpa_auth_dir_append_date: bool, default True — append -MMDD when no placeholder
+      - cpa_auth_dir_date_format: strftime format for auto-suffix, default "%m%d"
+
+    Placeholders: {date}/{yyyymmdd}, {mmdd}, {yyyy-mm-dd}, {yyyy}, {mm}, {dd}
+    Example: "cpa_auths" -> "cpa_auths-0714"; "cpa_auths-{yyyymmdd}" -> "cpa_auths-20260714"
+    """
+    cfg = cfg or {}
+    raw = str(cfg.get("cpa_auth_dir") or _DEFAULT_OUT).strip() or str(_DEFAULT_OUT)
+    now = datetime.now()
+    raw, had_token = _expand_cpa_auth_date_tokens(raw, now)
+
+    out_dir = Path(raw).expanduser()
+    if not out_dir.is_absolute():
+        out_dir = (_REG_DIR / out_dir).resolve()
+    else:
+        out_dir = out_dir.resolve()
+
+    append = bool(cfg.get("cpa_auth_dir_append_date", True))
+    if append and not had_token:
+        fmt = str(cfg.get("cpa_auth_dir_date_format") or "%m%d").strip() or "%m%d"
+        try:
+            suffix = now.strftime(fmt)
+        except Exception:
+            suffix = now.strftime("%m%d")
+        name = out_dir.name
+        already = bool(
+            re.search(rf"[-_]{re.escape(suffix)}$", name)
+            or re.search(rf"[-_]{now.strftime('%Y%m%d')}$", name)
+            or re.search(rf"[-_]{now.strftime('%Y-%m-%d')}$", name)
+        )
+        if not already:
+            out_dir = out_dir.parent / f"{name}-{suffix}"
+    return out_dir
 
 
 def _ensure_cpa_xai_on_path(tools_dir: str | Path | None = None) -> Path:
@@ -79,7 +139,7 @@ def export_cpa_xai_for_account(
     log = log_callback or (lambda m: print(m, flush=True))
 
     if not cfg.get("cpa_export_enabled", True):
-        log("[cpa] export disabled")
+        log("[cpa] 导出已禁用")
         return {"ok": False, "skipped": True, "reason": "disabled"}
 
     tools_dir = cfg.get("api_reverse_tools") or cfg.get("cpa_xai_parent") or None
@@ -88,12 +148,10 @@ def export_cpa_xai_for_account(
     try:
         from cpa_xai import mint_and_export  # type: ignore
     except Exception as e:  # noqa: BLE001
-        log(f"[cpa] import cpa_xai failed: {e}")
+        log(f"[cpa] 导入 cpa_xai 失败: {e}")
         return {"ok": False, "error": f"import: {e}"}
 
-    out_dir = Path(cfg.get("cpa_auth_dir") or _DEFAULT_OUT).expanduser()
-    if not out_dir.is_absolute():
-        out_dir = (_REG_DIR / out_dir).resolve()
+    out_dir = resolve_cpa_auth_dir(cfg)
 
     hotload_raw = (cfg.get("cpa_hotload_dir") or "").strip()
     cpa_dir = Path(hotload_raw).expanduser() if hotload_raw else None
@@ -155,13 +213,22 @@ def export_cpa_xai_for_account(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     log(
-        f"[cpa] mint OIDC for {email} -> {out_dir} proxy={proxy or '(none)'} "
+        f"[cpa] 为 {email} mint OIDC -> {out_dir} 代理={proxy or '(无)'} "
         f"cookies={len(use_cookies) if isinstance(use_cookies, list) else (1 if use_cookies else 0)} "
-        f"reuse={reuse_browser}"
+        f"复用浏览器={reuse_browser} sso={'有' if (sso or '').strip() else '无'}"
     )
 
     def _log(msg: str) -> None:
         log(f"[cpa] {msg}")
+
+    sso_for_http = (sso or "").strip()
+    if not sso_for_http and isinstance(use_cookies, list):
+        for c in use_cookies:
+            if isinstance(c, dict) and c.get("name") in ("sso", "sso-rw") and c.get("value"):
+                sso_for_http = str(c.get("value")).strip()
+                if sso_for_http:
+                    break
+    prefer_http = bool(cfg.get("cpa_prefer_http", True)) and reuse_page is None and bool(sso_for_http)
 
     result = mint_and_export(
         email=email,
@@ -180,6 +247,8 @@ def export_cpa_xai_for_account(
         reuse_browser=reuse_browser,
         recycle_every=recycle_every,
         log=_log,
+        sso=sso_for_http or None,
+        prefer_http=prefer_http,
     )
 
     # Navigate registration browser back to blank after reuse
@@ -197,9 +266,9 @@ def export_cpa_xai_for_account(
             shutil.copy2(src, dst)
             os.chmod(dst, 0o600)
             result["cpa_path"] = str(dst)
-            log(f"[cpa] hotload copy -> {dst}")
+            log(f"[cpa] 已复制到热加载目录 -> {dst}")
         except Exception as e:  # noqa: BLE001
-            log(f"[cpa] hotload copy failed: {e}")
+            log(f"[cpa] 热加载复制失败: {e}")
             result["cpa_copy_error"] = str(e)
 
     if result.get("ok") and result.get("path") and cfg.get("cpa_server_host"):
@@ -207,7 +276,7 @@ def export_cpa_xai_for_account(
             from grok_register_ttk import upload_to_cpa_server
             upload_to_cpa_server(result["path"], log_callback=log)
         except Exception as e:  # noqa: BLE001
-            log(f"[cpa] server upload failed: {e}")
+            log(f"[cpa] 上传服务器失败: {e}")
             result["upload_error"] = str(e)
 
     # failure log under register dir

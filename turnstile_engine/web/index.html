@@ -1,0 +1,926 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EzSolver Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f4f5f7;
+      --surface: #ffffff;
+      --ink: #1a1d23;
+      --muted: #5c6570;
+      --line: #d8dde3;
+      --line-strong: #b8c0c9;
+      --accent: #0d7a5f;
+      --accent-hover: #0a624c;
+      --accent-soft: #e6f5f0;
+      --warn: #9a6700;
+      --warn-soft: #fff6e0;
+      --danger: #b42318;
+      --danger-soft: #fef3f2;
+      --ok: #067647;
+      --ok-soft: #ecfdf3;
+      --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
+      --radius: 8px;
+      --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: "IBM Plex Sans", system-ui, -apple-system, Segoe UI, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: var(--sans);
+      color: var(--ink);
+      background: var(--bg);
+      min-height: 100vh;
+      letter-spacing: 0;
+      line-height: 1.45;
+    }
+
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .topbar-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.2;
+    }
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .status-pill .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #98a2b3;
+    }
+    .status-pill.online {
+      color: var(--ok);
+      background: var(--ok-soft);
+      border-color: #abefc6;
+    }
+    .status-pill.online .dot { background: var(--ok); }
+    .status-pill.offline {
+      color: var(--danger);
+      background: var(--danger-soft);
+      border-color: #fecdca;
+    }
+    .status-pill.offline .dot { background: var(--danger); }
+    .status-pill.checking .dot {
+      background: var(--warn);
+      animation: pulse 1s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    .page {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px;
+      display: grid;
+      gap: 16px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 16px;
+    }
+    @media (max-width: 900px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--line);
+      background: #fafbfc;
+    }
+    .panel-head h2 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0;
+      color: var(--muted);
+    }
+    .panel-body { padding: 16px; }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+    .metric {
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 12px;
+      background: #fafbfc;
+      min-width: 0;
+    }
+    .metric .label {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+      text-transform: uppercase;
+    }
+    .metric .value {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 500;
+      line-height: 1.1;
+      word-break: break-all;
+    }
+
+    .form-grid {
+      display: grid;
+      gap: 12px;
+    }
+    .field { display: grid; gap: 6px; }
+    .field.row-2 {
+      display: grid;
+      grid-template-columns: 1fr 140px;
+      gap: 12px;
+    }
+    @media (max-width: 640px) {
+      .field.row-2 { grid-template-columns: 1fr; }
+    }
+    label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    input[type="text"],
+    input[type="url"],
+    input[type="number"] {
+      width: 100%;
+      border: 1px solid var(--line-strong);
+      border-radius: 6px;
+      padding: 9px 11px;
+      font: 500 13px/1.3 var(--mono);
+      color: var(--ink);
+      background: #fff;
+      outline: none;
+      min-width: 0;
+    }
+    input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(13, 122, 95, 0.15);
+    }
+    .hint {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-top: 4px;
+    }
+    button, .btn {
+      appearance: none;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      padding: 9px 12px;
+      font: 600 13px/1 var(--sans);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background .15s, border-color .15s, color .15s, opacity .15s;
+      white-space: nowrap;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-secondary {
+      background: #fff;
+      color: var(--ink);
+      border-color: var(--line-strong);
+    }
+    .btn-secondary:hover:not(:disabled) { background: #f8fafc; }
+    .btn-ghost {
+      background: transparent;
+      color: var(--muted);
+      border-color: transparent;
+      padding-left: 8px;
+      padding-right: 8px;
+    }
+    .btn-ghost:hover:not(:disabled) {
+      color: var(--ink);
+      background: #eef1f4;
+    }
+    .btn-icon {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+    }
+
+    .result-box {
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: #0f1419;
+      color: #d7e0ea;
+      min-height: 88px;
+      padding: 12px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.5;
+      word-break: break-all;
+      white-space: pre-wrap;
+    }
+    .result-box.empty { color: #7b8794; }
+    .result-box.error {
+      background: #2a1215;
+      color: #ffb4ab;
+      border-color: #7a271a;
+    }
+    .result-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .result-meta strong {
+      color: var(--ink);
+      font-weight: 600;
+      font-family: var(--mono);
+    }
+
+    .history-table-wrap { overflow: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 11px;
+      text-transform: uppercase;
+      background: #fafbfc;
+      position: sticky;
+      top: 0;
+    }
+    td.mono {
+      font-family: var(--mono);
+      font-size: 11px;
+      word-break: break-all;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+    .badge.ok {
+      color: var(--ok);
+      background: var(--ok-soft);
+      border-color: #abefc6;
+    }
+    .badge.err {
+      color: var(--danger);
+      background: var(--danger-soft);
+      border-color: #fecdca;
+    }
+    .empty-state {
+      padding: 18px 8px;
+      color: var(--muted);
+      font-size: 13px;
+      text-align: center;
+    }
+
+    .toast {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      z-index: 50;
+      background: var(--ink);
+      color: #fff;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      box-shadow: 0 8px 24px rgba(0,0,0,.18);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity .18s, transform .18s;
+      max-width: min(360px, calc(100vw - 32px));
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .spinner {
+      width: 14px;
+      height: 14px;
+      border: 2px solid rgba(255,255,255,.35);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .footer-note {
+      color: var(--muted);
+      font-size: 12px;
+      padding: 0 4px 8px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v3"/><path d="M12 18v3"/><path d="M3 12h3"/><path d="M18 12h3"/>
+            <circle cx="12" cy="12" r="4"/>
+          </svg>
+        </div>
+        <div>
+          <h1>EzSolver Console</h1>
+          <p>Turnstile 配置 · 健康检查 · 求解调用</p>
+        </div>
+      </div>
+      <div class="status-pill checking" id="connPill" title="服务连接状态">
+        <span class="dot"></span>
+        <span id="connText">检查中…</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="grid-2">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>连接配置</h2>
+          <button type="button" class="btn-ghost" id="btnHealth" title="立即刷新健康状态">刷新状态</button>
+        </div>
+        <div class="panel-body form-grid">
+          <div class="field">
+            <label for="baseUrl">服务地址</label>
+            <input id="baseUrl" type="url" spellcheck="false" placeholder="http://127.0.0.1:8191" />
+            <div class="hint">默认指向本机 service.py；可改成远程实例地址。</div>
+          </div>
+          <div class="metrics" aria-label="服务指标">
+            <div class="metric">
+              <div class="label">Workers</div>
+              <div class="value" id="mWorkers">—</div>
+            </div>
+            <div class="metric">
+              <div class="label">Active</div>
+              <div class="value" id="mActive">—</div>
+            </div>
+            <div class="metric">
+              <div class="label">Queued</div>
+              <div class="value" id="mQueued">—</div>
+            </div>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn-secondary" id="btnSaveCfg">保存配置</button>
+            <button type="button" class="btn-ghost" id="btnResetCfg">恢复默认</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>最近结果</h2>
+          <button type="button" class="btn-secondary btn-icon" id="btnCopy" title="复制 Token" disabled>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+          </button>
+        </div>
+        <div class="panel-body">
+          <div class="result-box empty" id="resultBox">尚未发起求解。填写 sitekey / siteurl 后点击「开始求解」。</div>
+          <div class="result-meta">
+            <span>耗时：<strong id="metaElapsed">—</strong></span>
+            <span>状态：<strong id="metaStatus">idle</strong></span>
+            <span>时间：<strong id="metaTime">—</strong></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>求解请求</h2>
+      </div>
+      <div class="panel-body form-grid">
+        <div class="field">
+          <label for="sitekey">Sitekey</label>
+          <input id="sitekey" type="text" spellcheck="false" placeholder="0x4AAAAA..." autocomplete="off" />
+        </div>
+        <div class="field row-2">
+          <div class="field">
+            <label for="siteurl">Site URL</label>
+            <input id="siteurl" type="url" spellcheck="false" placeholder="https://example.com/" />
+          </div>
+          <div class="field">
+            <label for="timeout">Timeout (秒)</label>
+            <input id="timeout" type="number" min="5" max="300" step="1" value="45" />
+          </div>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn-primary" id="btnSolve">
+            <span id="solveLabel">开始求解</span>
+          </button>
+          <button type="button" class="btn-secondary" id="btnFillDemo">填入示例</button>
+          <button type="button" class="btn-ghost" id="btnClearForm">清空</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>调用历史</h2>
+        <button type="button" class="btn-ghost" id="btnClearHistory">清空历史</button>
+      </div>
+      <div class="panel-body history-table-wrap" style="padding:0">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:120px">时间</th>
+              <th style="width:72px">状态</th>
+              <th style="width:70px">耗时</th>
+              <th>Sitekey / URL / Token</th>
+              <th style="width:88px">操作</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+        <div class="empty-state" id="historyEmpty">暂无历史记录。</div>
+      </div>
+    </section>
+
+    <p class="footer-note">
+      本页调用 <code>POST /solve</code> 与 <code>GET /health</code>。求解会启动真实 Chrome，请保证本机已安装 Chrome 且 service 已运行。
+    </p>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const DEFAULTS = {
+      baseUrl: window.location.origin.startsWith("http")
+        ? window.location.origin
+        : "http://127.0.0.1:8191",
+      sitekey: "",
+      siteurl: "",
+      timeout: 45,
+    };
+
+    const STORAGE_KEY = "ezsolver.console.v1";
+    const HISTORY_KEY = "ezsolver.console.history.v1";
+    const MAX_HISTORY = 30;
+
+    const els = {
+      baseUrl: document.getElementById("baseUrl"),
+      sitekey: document.getElementById("sitekey"),
+      siteurl: document.getElementById("siteurl"),
+      timeout: document.getElementById("timeout"),
+      connPill: document.getElementById("connPill"),
+      connText: document.getElementById("connText"),
+      mWorkers: document.getElementById("mWorkers"),
+      mActive: document.getElementById("mActive"),
+      mQueued: document.getElementById("mQueued"),
+      resultBox: document.getElementById("resultBox"),
+      metaElapsed: document.getElementById("metaElapsed"),
+      metaStatus: document.getElementById("metaStatus"),
+      metaTime: document.getElementById("metaTime"),
+      btnSolve: document.getElementById("btnSolve"),
+      solveLabel: document.getElementById("solveLabel"),
+      btnCopy: document.getElementById("btnCopy"),
+      btnHealth: document.getElementById("btnHealth"),
+      btnSaveCfg: document.getElementById("btnSaveCfg"),
+      btnResetCfg: document.getElementById("btnResetCfg"),
+      btnFillDemo: document.getElementById("btnFillDemo"),
+      btnClearForm: document.getElementById("btnClearForm"),
+      btnClearHistory: document.getElementById("btnClearHistory"),
+      historyBody: document.getElementById("historyBody"),
+      historyEmpty: document.getElementById("historyEmpty"),
+      toast: document.getElementById("toast"),
+    };
+
+    let lastToken = "";
+    let solving = false;
+    let healthTimer = null;
+
+    function toast(msg) {
+      els.toast.textContent = msg;
+      els.toast.classList.add("show");
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => els.toast.classList.remove("show"), 2200);
+    }
+
+    function normalizeBaseUrl(url) {
+      return (url || "").trim().replace(/\/+$/, "");
+    }
+
+    function loadConfig() {
+      let saved = {};
+      try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch {}
+      els.baseUrl.value = saved.baseUrl || DEFAULTS.baseUrl;
+      els.sitekey.value = saved.sitekey || "";
+      els.siteurl.value = saved.siteurl || "";
+      els.timeout.value = saved.timeout || DEFAULTS.timeout;
+    }
+
+    function saveConfig(silent) {
+      const data = {
+        baseUrl: normalizeBaseUrl(els.baseUrl.value) || DEFAULTS.baseUrl,
+        sitekey: els.sitekey.value.trim(),
+        siteurl: els.siteurl.value.trim(),
+        timeout: Number(els.timeout.value) || DEFAULTS.timeout,
+      };
+      els.baseUrl.value = data.baseUrl;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      if (!silent) toast("配置已保存");
+      return data;
+    }
+
+    function loadHistory() {
+      try {
+        const list = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+        return Array.isArray(list) ? list : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function saveHistory(list) {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, MAX_HISTORY)));
+    }
+
+    function fmtTime(ts) {
+      const d = new Date(ts);
+      const p = (n) => String(n).padStart(2, "0");
+      return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    }
+
+    function short(s, n = 28) {
+      if (!s) return "—";
+      return s.length > n ? s.slice(0, n) + "…" : s;
+    }
+
+    function renderHistory() {
+      const list = loadHistory();
+      els.historyBody.innerHTML = "";
+      els.historyEmpty.style.display = list.length ? "none" : "block";
+
+      list.forEach((item, idx) => {
+        const tr = document.createElement("tr");
+        const statusBadge = item.ok
+          ? `<span class="badge ok">OK</span>`
+          : `<span class="badge err">ERR</span>`;
+        const detail = item.ok
+          ? `<div class="mono">${escapeHtml(short(item.sitekey, 24))}</div>
+             <div class="mono" style="color:var(--muted)">${escapeHtml(short(item.siteurl, 48))}</div>
+             <div class="mono">${escapeHtml(short(item.token, 64))}</div>`
+          : `<div class="mono">${escapeHtml(short(item.sitekey, 24))}</div>
+             <div class="mono" style="color:var(--muted)">${escapeHtml(short(item.siteurl, 48))}</div>
+             <div class="mono" style="color:var(--danger)">${escapeHtml(short(item.error || "error", 80))}</div>`;
+
+        tr.innerHTML = `
+          <td>${fmtTime(item.ts)}</td>
+          <td>${statusBadge}</td>
+          <td class="mono">${item.elapsed != null ? item.elapsed + "s" : "—"}</td>
+          <td>${detail}</td>
+          <td>
+            <button type="button" class="btn-ghost" data-action="reuse" data-idx="${idx}">重用</button>
+            ${item.ok ? `<button type="button" class="btn-ghost" data-action="copy" data-idx="${idx}">复制</button>` : ""}
+          </td>
+        `;
+        els.historyBody.appendChild(tr);
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function setConnState(state, text) {
+      els.connPill.classList.remove("online", "offline", "checking");
+      els.connPill.classList.add(state);
+      els.connText.textContent = text;
+    }
+
+    async function checkHealth() {
+      const base = normalizeBaseUrl(els.baseUrl.value) || DEFAULTS.baseUrl;
+      setConnState("checking", "检查中…");
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 4000);
+        const res = await fetch(`${base}/health`, { signal: ctrl.signal });
+        clearTimeout(t);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        els.mWorkers.textContent = data.workers ?? "—";
+        els.mActive.textContent = data.active ?? "—";
+        els.mQueued.textContent = data.queued ?? "—";
+        setConnState("online", `在线 · ${data.workers ?? "?"} workers`);
+        return true;
+      } catch (err) {
+        els.mWorkers.textContent = "—";
+        els.mActive.textContent = "—";
+        els.mQueued.textContent = "—";
+        setConnState("offline", "离线 / 无法连接");
+        return false;
+      }
+    }
+
+    function setResult({ ok, text, elapsed, status, time }) {
+      els.resultBox.classList.remove("empty", "error");
+      if (!text) {
+        els.resultBox.classList.add("empty");
+        els.resultBox.textContent = "尚未发起求解。填写 sitekey / siteurl 后点击「开始求解」。";
+      } else {
+        if (!ok) els.resultBox.classList.add("error");
+        els.resultBox.textContent = text;
+      }
+      els.metaElapsed.textContent = elapsed != null ? `${elapsed}s` : "—";
+      els.metaStatus.textContent = status || "idle";
+      els.metaTime.textContent = time || "—";
+      els.btnCopy.disabled = !ok || !lastToken;
+    }
+
+    function setSolving(on) {
+      solving = on;
+      els.btnSolve.disabled = on;
+      if (on) {
+        els.solveLabel.innerHTML = `<span class="spinner" aria-hidden="true"></span>求解中…`;
+      } else {
+        els.solveLabel.textContent = "开始求解";
+      }
+    }
+
+    async function solve() {
+      if (solving) return;
+      const cfg = saveConfig(true);
+      const sitekey = els.sitekey.value.trim();
+      const siteurl = els.siteurl.value.trim();
+      const timeout = Math.max(5, Number(els.timeout.value) || 45);
+
+      if (!sitekey || !siteurl) {
+        toast("请填写 sitekey 和 siteurl");
+        return;
+      }
+      if (!/^https?:\/\//i.test(siteurl)) {
+        toast("siteurl 需要以 http:// 或 https:// 开头");
+        return;
+      }
+
+      setSolving(true);
+      setResult({
+        ok: false,
+        text: "请求已发送，等待浏览器求解…",
+        elapsed: null,
+        status: "running",
+        time: fmtTime(Date.now()),
+      });
+      lastToken = "";
+
+      const started = Date.now();
+      try {
+        const res = await fetch(`${cfg.baseUrl}/solve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sitekey, siteurl, timeout }),
+        });
+
+        let data = {};
+        try { data = await res.json(); } catch {}
+
+        const clientElapsed = ((Date.now() - started) / 1000).toFixed(2);
+        const elapsed = data.elapsed != null ? data.elapsed : Number(clientElapsed);
+
+        if (!res.ok || data.error) {
+          const err = data.error || `HTTP ${res.status}`;
+          setResult({
+            ok: false,
+            text: err,
+            elapsed,
+            status: "error",
+            time: fmtTime(Date.now()),
+          });
+          pushHistory({
+            ok: false,
+            ts: Date.now(),
+            sitekey,
+            siteurl,
+            elapsed,
+            error: err,
+          });
+          toast("求解失败");
+        } else {
+          lastToken = data.token || "";
+          setResult({
+            ok: true,
+            text: lastToken,
+            elapsed,
+            status: "ok",
+            time: fmtTime(Date.now()),
+          });
+          pushHistory({
+            ok: true,
+            ts: Date.now(),
+            sitekey,
+            siteurl,
+            elapsed,
+            token: lastToken,
+          });
+          toast("求解成功");
+        }
+      } catch (err) {
+        const elapsed = ((Date.now() - started) / 1000).toFixed(2);
+        const msg = err && err.message ? err.message : String(err);
+        setResult({
+          ok: false,
+          text: `请求失败: ${msg}`,
+          elapsed: Number(elapsed),
+          status: "error",
+          time: fmtTime(Date.now()),
+        });
+        pushHistory({
+          ok: false,
+          ts: Date.now(),
+          sitekey,
+          siteurl,
+          elapsed: Number(elapsed),
+          error: msg,
+        });
+        toast("无法连接服务");
+      } finally {
+        setSolving(false);
+        checkHealth();
+      }
+    }
+
+    function pushHistory(item) {
+      const list = loadHistory();
+      list.unshift(item);
+      saveHistory(list);
+      renderHistory();
+    }
+
+    async function copyText(text) {
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        toast("已复制到剪贴板");
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+        toast("已复制到剪贴板");
+      }
+    }
+
+    // events
+    els.btnSolve.addEventListener("click", solve);
+    els.btnHealth.addEventListener("click", checkHealth);
+    els.btnSaveCfg.addEventListener("click", () => {
+      saveConfig(false);
+      checkHealth();
+    });
+    els.btnResetCfg.addEventListener("click", () => {
+      els.baseUrl.value = DEFAULTS.baseUrl;
+      saveConfig(true);
+      checkHealth();
+      toast("已恢复默认服务地址");
+    });
+    els.btnFillDemo.addEventListener("click", () => {
+      els.sitekey.value = "0x4AAAAAAActoBfh_En8yr3T";
+      els.siteurl.value = "https://example.com/";
+      els.timeout.value = 45;
+      toast("已填入示例参数");
+    });
+    els.btnClearForm.addEventListener("click", () => {
+      els.sitekey.value = "";
+      els.siteurl.value = "";
+      els.timeout.value = 45;
+    });
+    els.btnCopy.addEventListener("click", () => copyText(lastToken));
+    els.btnClearHistory.addEventListener("click", () => {
+      saveHistory([]);
+      renderHistory();
+      toast("历史已清空");
+    });
+    els.historyBody.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-action]");
+      if (!btn) return;
+      const idx = Number(btn.dataset.idx);
+      const item = loadHistory()[idx];
+      if (!item) return;
+      if (btn.dataset.action === "reuse") {
+        els.sitekey.value = item.sitekey || "";
+        els.siteurl.value = item.siteurl || "";
+        toast("已回填参数");
+      } else if (btn.dataset.action === "copy" && item.token) {
+        copyText(item.token);
+      }
+    });
+    els.baseUrl.addEventListener("change", () => {
+      saveConfig(true);
+      checkHealth();
+    });
+
+    // boot
+    loadConfig();
+    renderHistory();
+    setResult({ ok: false, text: "", elapsed: null, status: "idle", time: "—" });
+    checkHealth();
+    healthTimer = setInterval(checkHealth, 8000);
+  </script>
+</body>
+</html>
