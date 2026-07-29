@@ -109,6 +109,7 @@
   }
   .badge.alive { color: var(--good); border-color: #2a6b3a; background: #13261a; }
   .badge.dead { color: var(--bad); border-color: #7a2a2a; background: #2a1414; }
+  .badge.uncertain { color: #d0a24a; border-color: #6b5420; background: #2a2414; }
   .badge.unk { color: var(--warn); border-color: #6b5420; background: #2a2414; }
   .badge.off { color: var(--muted); }
   .flags span {
@@ -150,6 +151,7 @@
     <span class="stat">合计 <b id="stTotal">0</b></span>
     <span class="stat alive">存活 <b id="stAlive">0</b></span>
     <span class="stat dead">失效 <b id="stDead">0</b></span>
+    <span class="stat unk">待定 <b id="stUncertain">0</b></span>
     <span class="stat unk">未测 <b id="stUnk">0</b></span>
     <span class="stat">已选 <b id="stSel">0</b></span>
   </div>
@@ -169,6 +171,7 @@
       <option value="all">全部状态</option>
       <option value="alive">仅存活</option>
       <option value="dead">仅失效</option>
+      <option value="uncertain">仅待定</option>
       <option value="unknown">仅未测</option>
       <option value="disabled">仅禁用</option>
     </select>
@@ -264,9 +267,13 @@ function toast(msg, isErr) {
 }
 
 function statusOf(a) {
-  if (a.probe && typeof a.probe.alive === "boolean") {
-    return a.probe.alive ? "alive" : "dead";
-  }
+  if (!a.probe) return "unknown";
+  const v = a.probe.verdict;
+  if (v === "alive" || v === "dead" || v === "uncertain") return v;
+  // legacy probe results without verdict
+  if (a.probe.dead === true) return "dead";
+  if (a.probe.alive === true) return "alive";
+  if (typeof a.probe.alive === "boolean") return a.probe.alive ? "alive" : "uncertain";
   return "unknown";
 }
 
@@ -281,6 +288,7 @@ function filtered() {
   return state.accounts.filter((a) => {
     if (fs === "alive" && statusOf(a) !== "alive") return false;
     if (fs === "dead" && statusOf(a) !== "dead") return false;
+    if (fs === "uncertain" && statusOf(a) !== "uncertain") return false;
     if (fs === "unknown" && statusOf(a) !== "unknown") return false;
     if (fs === "disabled" && !a.disabled) return false;
     if (!q) return true;
@@ -317,16 +325,18 @@ function pageSlice(list) {
 
 function updateStats() {
   const list = state.accounts;
-  let alive = 0, dead = 0, unk = 0;
+  let alive = 0, dead = 0, uncertain = 0, unk = 0;
   for (const a of list) {
     const s = statusOf(a);
     if (s === "alive") alive++;
     else if (s === "dead") dead++;
+    else if (s === "uncertain") uncertain++;
     else unk++;
   }
   $("stTotal").textContent = list.length;
   $("stAlive").textContent = alive;
   $("stDead").textContent = dead;
+  $("stUncertain").textContent = uncertain;
   $("stUnk").textContent = unk;
   $("stSel").textContent = state.selected.size;
 }
@@ -360,6 +370,7 @@ function render() {
     const badge =
       st === "alive" ? '<span class="badge alive">存活</span>' :
       st === "dead" ? '<span class="badge dead">失效</span>' :
+      st === "uncertain" ? '<span class="badge uncertain">待定</span>' :
       '<span class="badge unk">未测</span>';
 
     const flags = [];
@@ -370,7 +381,7 @@ function render() {
 
     let detail = "";
     if (a.probe) {
-      if (a.probe.alive) {
+      if (st === "alive") {
         const bits = [];
         if (a.probe.model_ids && a.probe.model_ids.length)
           bits.push("模型：" + a.probe.model_ids.slice(0, 4).join(", "));
@@ -387,6 +398,9 @@ function render() {
       }
       if (a.probe.reason === "permission_denied" && !detail.includes("权限")) {
         detail = "聊天权限被拒（permission-denied），账号已不可用";
+      }
+      if (st === "uncertain" && detail && !detail.startsWith("[待定]")) {
+        detail = "[待定·非永久失效] " + detail;
       }
     }
 
@@ -530,8 +544,9 @@ async function runProbe(filenames, opts = {}) {
     if (!nested) {
       await reloadAccounts();
       applyProbeResults(out.results);
-      toast(`检测完成：存活 ${out.alive} / 失效 ${out.dead}（耗时 ${out.elapsed_sec}s）`);
-      $("footLeft").textContent = `检测 ${out.total} · 存活 ${out.alive} · 失效 ${out.dead} · ${out.elapsed_sec}s`;
+      const unc = out.uncertain || 0;
+      toast(`检测完成：存活 ${out.alive} / 失效 ${out.dead} / 待定 ${unc}（耗时 ${out.elapsed_sec}s）`);
+      $("footLeft").textContent = `检测 ${out.total} · 存活 ${out.alive} · 失效 ${out.dead} · 待定 ${unc} · ${out.elapsed_sec}s`;
     }
     return out;
   } catch (e) {
@@ -557,7 +572,7 @@ async function runProbePaged() {
   setProbing(true, `分页检测 1/${pages}…`);
   state.pollTimer = setInterval(pollProgress, 600);
 
-  let alive = 0, dead = 0, total = 0, t0 = Date.now();
+  let alive = 0, dead = 0, uncertain = 0, total = 0, t0 = Date.now();
   try {
     for (let p = 1; p <= pages; p++) {
       if (state.cancelPaged) break;
@@ -574,13 +589,14 @@ async function runProbePaged() {
       applyProbeResults(out.results);
       alive += out.alive || 0;
       dead += out.dead || 0;
+      uncertain += out.uncertain || 0;
       total += out.total || 0;
       $("progressBar").style.width = Math.round((p / pages) * 100) + "%";
     }
     await reloadAccounts();
     const sec = ((Date.now() - t0) / 1000).toFixed(1);
-    toast(`分页检测完成：存活 ${alive} / 失效 ${dead}（${total} 个，${sec}s）`);
-    $("footLeft").textContent = `分页检测 ${total} · 存活 ${alive} · 失效 ${dead} · ${sec}s`;
+    toast(`分页检测完成：存活 ${alive} / 失效 ${dead} / 待定 ${uncertain}（${total} 个，${sec}s）`);
+    $("footLeft").textContent = `分页检测 ${total} · 存活 ${alive} · 失效 ${dead} · 待定 ${uncertain} · ${sec}s`;
   } catch (e) {
     toast(String(e.message || e), true);
     $("footLeft").textContent = "分页检测失败";

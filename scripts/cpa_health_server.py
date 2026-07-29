@@ -402,6 +402,73 @@ def _classify_error(raw: str, status: int = 0) -> str:
     return s or "未知错误"
 
 
+def _err_kind(raw: str, status: int = 0) -> str:
+    """permanent | transient | unknown — only permanent counts as 失效."""
+    low = (raw or "").lower()
+    st = int(status or 0)
+    if (
+        "permission-denied" in low
+        or "chat endpoint is denied" in low
+        or "invalid_grant" in low
+        or ("refresh_token" in low and "invalid" in low)
+        or "revoked" in low
+        or "token has been expired or revoked" in low
+    ):
+        return "permanent"
+    if st in (401, 403):
+        return "permanent"
+    if st in (0, 408, 425, 429, 500, 502, 503, 504):
+        return "transient"
+    if any(
+        x in low
+        for x in (
+            "timeout",
+            "timed out",
+            "temporarily",
+            "connection",
+            "reset by peer",
+            "broken pipe",
+            "rate limit",
+            "too many requests",
+            "overloaded",
+            "unavailable",
+            "try again",
+            "eof",
+        )
+    ):
+        return "transient"
+    return "unknown"
+
+
+def _set_verdict(result: dict[str, Any], verdict: str, *, reason: str, error: str = "") -> dict[str, Any]:
+    # alive only when confirmed working; dead only when permanently unusable
+    result["verdict"] = verdict
+    result["reason"] = reason
+    result["ok"] = verdict == "alive"
+    result["alive"] = verdict == "alive"
+    result["dead"] = verdict == "dead"
+    result["error"] = error if verdict != "alive" else ""
+    return result
+
+
+def _probe_with_retry(
+    fn: Any,
+    *args: Any,
+    retries: int = 1,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    last: dict[str, Any] = {"ok": False, "status": 0, "error": "no attempt"}
+    for i in range(retries + 1):
+        last = fn(*args, **kwargs)
+        if last.get("ok"):
+            return last
+        kind = _err_kind(str(last.get("error") or ""), int(last.get("status") or 0))
+        if kind != "transient" or i >= retries:
+            return last
+        time.sleep(0.6 * (i + 1))
+    return last
+
+
 def probe_one(
     filename: str,
     *,
@@ -412,19 +479,30 @@ def probe_one(
 ) -> dict[str, Any]:
     """Probe one auth file on remote CPA.
 
-    1) download auth JSON via management API
-    2) probe /models + chat with access_token
-    3) optional refresh + upload back to CPA
+    Verdict:
+      alive     — confirmed usable (chat ok, or models ok when deep=False)
+      dead      — permanently unusable (auth revoked / permission-denied / invalid_grant)
+      uncertain — transient/unknown failure; do NOT treat as 失效 for bulk delete
     """
     name = _safe_name(filename)
     if not name:
-        return {"ok": False, "filename": filename, "error": "无效文件名"}
+        return {
+            "ok": False,
+            "filename": filename,
+            "alive": False,
+            "dead": False,
+            "verdict": "uncertain",
+            "error": "无效文件名",
+            "reason": "bad_name",
+        }
 
     result: dict[str, Any] = {
         "filename": name,
         "email": name,
         "ok": False,
         "alive": False,
+        "dead": False,
+        "verdict": "uncertain",
         "refreshed": False,
         "status": 0,
         "error": "",
@@ -438,47 +516,51 @@ def probe_one(
 
     dl = cpa_download_auth_file(name)
     if not dl.get("ok"):
-        result["error"] = f"下载认证失败: {dl.get('error') or dl.get('status')}"
-        result["reason"] = "download_failed"
-        result["status"] = int(dl.get("status") or 0)
-        return result
+        st = int(dl.get("status") or 0)
+        err = f"下载认证失败: {dl.get('error') or st}"
+        result["status"] = st
+        # 404 = file gone on CPA → permanent; else network/mgmt glitch
+        if st == 404:
+            return _set_verdict(result, "dead", reason="download_404", error=err)
+        return _set_verdict(result, "uncertain", reason="download_failed", error=err)
 
     payload = dl.get("payload") or {}
     if not isinstance(payload, dict):
-        result["error"] = "认证文件不是 JSON 对象"
-        result["reason"] = "bad_payload"
-        return result
+        return _set_verdict(result, "dead", reason="bad_payload", error="认证文件不是 JSON 对象")
 
     email = str(payload.get("email") or name)
     result["email"] = email
     base_url = str(payload.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
     access = str(payload.get("access_token") or "").strip()
+    refresh_tok = str(payload.get("refresh_token") or "").strip()
     acc_type = str(payload.get("type") or payload.get("provider") or "").lower()
     result["type"] = acc_type or "unknown"
     result["has_access_token"] = bool(access)
-    result["has_refresh_token"] = bool(str(payload.get("refresh_token") or "").strip())
+    result["has_refresh_token"] = bool(refresh_tok)
     result["expired"] = str(payload.get("expired") or "")
     result["last_refresh"] = str(payload.get("last_refresh") or "")
 
-    if not access:
-        result["error"] = "缺少 access_token"
-        result["reason"] = "no_token"
-        return result
+    if not access and not refresh_tok:
+        return _set_verdict(result, "dead", reason="no_token", error="缺少 access_token 与 refresh_token")
 
     is_xai = acc_type in {"", "xai"} or name.startswith("xai-")
+    refresh_permanent_fail = False
 
-    def _maybe_refresh() -> None:
-        nonlocal access, payload
+    def _maybe_refresh() -> bool:
+        """Try refresh. Returns True if got a new access token."""
+        nonlocal access, payload, refresh_permanent_fail
         if not auto_refresh:
-            return
+            return False
         if not str(payload.get("refresh_token") or "").strip():
-            return
+            return False
         rr = refresh_token_payload(payload, proxy=proxy)
         if not rr.get("ok"):
-            result["refresh_error"] = _classify_error(
-                str(rr.get("error") or ""), int(rr.get("status") or 0)
-            )
-            return
+            raw = str(rr.get("error") or "")
+            st = int(rr.get("status") or 0)
+            result["refresh_error"] = _classify_error(raw, st)
+            if _err_kind(raw, st) == "permanent":
+                refresh_permanent_fail = True
+            return False
         new_payload = rr["payload"]
         access = str(new_payload.get("access_token") or "").strip()
         payload = new_payload
@@ -491,11 +573,29 @@ def probe_one(
                 result["written"] = True
             else:
                 result["write_error"] = str(up.get("error") or up.get("status") or "upload failed")
+        return bool(access)
 
-    pr = probe_models(access, base_url=base_url, proxy=proxy)
-    if auto_refresh and (not pr.get("ok") or pr.get("status") in (401, 403)):
-        _maybe_refresh()
-        pr = probe_models(access, base_url=base_url, proxy=proxy)
+    # No access but have refresh → must refresh first
+    if not access:
+        if not _maybe_refresh() or not access:
+            if refresh_permanent_fail:
+                return _set_verdict(
+                    result,
+                    "dead",
+                    reason="invalid_grant",
+                    error=str(result.get("refresh_error") or "刷新令牌失效"),
+                )
+            return _set_verdict(
+                result,
+                "uncertain",
+                reason="refresh_failed",
+                error=str(result.get("refresh_error") or "缺少 access_token 且刷新失败"),
+            )
+
+    pr = _probe_with_retry(probe_models, access, base_url=base_url, proxy=proxy)
+    if auto_refresh and (not pr.get("ok")) and _err_kind(str(pr.get("error") or ""), int(pr.get("status") or 0)) == "permanent":
+        if _maybe_refresh():
+            pr = _probe_with_retry(probe_models, access, base_url=base_url, proxy=proxy)
 
     result["model_ids"] = pr.get("model_ids") or []
     result["has_grok_45"] = bool(pr.get("has_grok_45"))
@@ -503,18 +603,22 @@ def probe_one(
     result["models_status"] = pr.get("status") or 0
 
     if deep and is_xai:
-        ch = probe_mini_response(access, base_url=base_url, proxy=proxy)
-        ch_err = str(ch.get("error") or "").lower()
-        is_perm = "permission-denied" in ch_err or "chat endpoint is denied" in ch_err
+        ch = _probe_with_retry(probe_mini_response, access, base_url=base_url, proxy=proxy)
+        ch_err = str(ch.get("error") or "")
+        ch_kind = _err_kind(ch_err, int(ch.get("status") or 0))
+        # Auth fail and not yet refreshed → refresh once, re-probe
         if (
             auto_refresh
             and not result.get("refreshed")
             and not ch.get("ok")
-            and not is_perm
-            and ch.get("status") in (401, 403)
+            and ch_kind == "permanent"
+            and "permission-denied" not in ch_err.lower()
+            and "chat endpoint is denied" not in ch_err.lower()
         ):
-            _maybe_refresh()
-            ch = probe_mini_response(access, base_url=base_url, proxy=proxy)
+            if _maybe_refresh():
+                ch = _probe_with_retry(probe_mini_response, access, base_url=base_url, proxy=proxy)
+                ch_err = str(ch.get("error") or "")
+                ch_kind = _err_kind(ch_err, int(ch.get("status") or 0))
 
         result["deep"] = {
             "ok": bool(ch.get("ok")),
@@ -526,40 +630,70 @@ def probe_one(
         result["status"] = ch.get("status") or pr.get("status") or 0
 
         if ch.get("ok"):
-            result["ok"] = True
-            result["alive"] = True
-            result["error"] = ""
-            result["reason"] = "chat_ok"
-            return result
+            return _set_verdict(result, "alive", reason="chat_ok")
 
-        err_raw = str(ch.get("error") or "")
-        result["ok"] = False
-        result["alive"] = False
-        result["error"] = _classify_error(err_raw, int(ch.get("status") or 0))
-        low = err_raw.lower()
+        # Refresh token itself is dead
+        if refresh_permanent_fail:
+            return _set_verdict(
+                result,
+                "dead",
+                reason="invalid_grant",
+                error=str(result.get("refresh_error") or _classify_error(ch_err, int(ch.get("status") or 0))),
+            )
+
+        low = ch_err.lower()
         if "permission-denied" in low or "chat endpoint is denied" in low:
-            result["reason"] = "permission_denied"
+            msg = _classify_error(ch_err, int(ch.get("status") or 0))
             if pr.get("ok"):
-                result["error"] = "聊天权限被拒（permission-denied），账号已不可用（/models 仍可用）"
-        elif ch.get("status") in (401, 403):
-            result["reason"] = "auth_failed"
-        else:
-            result["reason"] = "chat_failed"
-        return result
+                msg = "聊天权限被拒（permission-denied），账号已不可用（/models 仍可用）"
+            return _set_verdict(result, "dead", reason="permission_denied", error=msg)
+
+        if ch_kind == "permanent":
+            return _set_verdict(
+                result,
+                "dead",
+                reason="auth_failed",
+                error=_classify_error(ch_err, int(ch.get("status") or 0)),
+            )
+
+        # Transient / unknown: NOT dead — avoid false 失效 deletes
+        reason = "chat_transient" if ch_kind == "transient" else "chat_failed"
+        return _set_verdict(
+            result,
+            "uncertain",
+            reason=reason,
+            error=_classify_error(ch_err, int(ch.get("status") or 0)),
+        )
 
     result["status"] = pr.get("status") or 0
     result["deep"] = None
     if pr.get("ok"):
-        result["ok"] = True
-        result["alive"] = True
-        result["error"] = ""
-        result["reason"] = "models_ok"
-    else:
-        result["ok"] = False
-        result["alive"] = False
-        result["error"] = _classify_error(str(pr.get("error") or ""), int(pr.get("status") or 0))
-        result["reason"] = "models_failed"
-    return result
+        return _set_verdict(result, "alive", reason="models_ok")
+
+    if refresh_permanent_fail:
+        return _set_verdict(
+            result,
+            "dead",
+            reason="invalid_grant",
+            error=str(result.get("refresh_error") or _classify_error(str(pr.get("error") or ""), int(pr.get("status") or 0))),
+        )
+
+    pr_err = str(pr.get("error") or "")
+    pr_kind = _err_kind(pr_err, int(pr.get("status") or 0))
+    if pr_kind == "permanent":
+        return _set_verdict(
+            result,
+            "dead",
+            reason="auth_failed",
+            error=_classify_error(pr_err, int(pr.get("status") or 0)),
+        )
+    reason = "models_transient" if pr_kind == "transient" else "models_failed"
+    return _set_verdict(
+        result,
+        "uncertain",
+        reason=reason,
+        error=_classify_error(pr_err, int(pr.get("status") or 0)),
+    )
 
 
 def delete_files(filenames: list[str]) -> dict[str, Any]:
@@ -637,7 +771,10 @@ def run_probe_batch(
                 "filename": name,
                 "ok": False,
                 "alive": False,
+                "dead": False,
+                "verdict": "uncertain",
                 "error": str(e),
+                "reason": "exception",
                 "probe_at": _now_iso(),
             }
         with _STATE_LOCK:
@@ -658,7 +795,10 @@ def run_probe_batch(
                         "filename": name,
                         "ok": False,
                         "alive": False,
+                        "dead": False,
+                        "verdict": "uncertain",
                         "error": str(e),
+                        "reason": "exception",
                         "probe_at": _now_iso(),
                     }
     finally:
@@ -666,13 +806,15 @@ def run_probe_batch(
             _LAST_PROBE["running"] = False
             _LAST_PROBE["finished_at"] = _now_iso()
 
-    alive_n = sum(1 for r in results.values() if r.get("alive"))
-    dead_n = len(results) - alive_n
+    alive_n = sum(1 for r in results.values() if r.get("verdict") == "alive" or r.get("alive"))
+    dead_n = sum(1 for r in results.values() if r.get("verdict") == "dead" or r.get("dead"))
+    uncertain_n = len(results) - alive_n - dead_n
     return {
         "ok": True,
         "total": len(results),
         "alive": alive_n,
         "dead": dead_n,
+        "uncertain": uncertain_n,
         "elapsed_sec": round(time.time() - t0, 2),
         "cpa_base": _cpa_base(),
         "results": results,
