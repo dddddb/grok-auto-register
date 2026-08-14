@@ -4,13 +4,14 @@
 from __future__ import annotations
 
 import base64
+import html as html_lib
 import json
 import re
 import secrets
 import string
 import uuid
 from typing import Any, Callable, Optional
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 from .captcha import DEFAULT_SIGNUP_SITEKEY, DEFAULT_SIGNUP_URL, solve_turnstile
 from .proto_util import (
@@ -27,7 +28,7 @@ CancelFn = Callable[[], bool]
 AUTH_BASE = "https://accounts.x.ai/auth_mgmt.AuthManagement"
 SIGNUP_URL = DEFAULT_SIGNUP_URL
 SIGNUP_POST_URL = "https://accounts.x.ai/sign-up"
-DEFAULT_SERVER_ACTION_ID = "7f50061dd2f5b389a530e4a048d5fdf0c48d1d9259"
+DEFAULT_SERVER_ACTION_ID = "7fc2b8594721621ae445b209ec87508cecb5db8f47"
 EMAIL_TEMPLATE_SIGN_UP = 0
 TOS_ACCEPTED_VERSION = 1
 
@@ -231,14 +232,30 @@ class XaiHttpClient:
         )
         return info
 
-    def _refresh_server_action_id(self, html: str) -> None:
+    def _refresh_server_action_id(self, html: str) -> bool:
         """Pull live Next.js Server Action id from signup page JS chunks.
 
         xAI rotates action hashes; never prefer a hard-coded default when a
         better candidate appears near createUserAndSessionRequest.
+
+        Returns True only when a candidate was found. The action can still be
+        unchanged when the page confirms the currently configured id.
         """
-        html = html or ""
-        srcs = re.findall(r'(?:src|href)="(/_next/static/[^"]+?\.(?:js|txt))"', html)
+        html = html_lib.unescape(html or "")
+        raw_srcs = re.findall(
+            r'''(?:src|href)\s*=\s*["']([^"']*?/_next/static/[^"']+?\.(?:js|txt)(?:\?[^"']*)?)["']''',
+            html,
+            re.I,
+        )
+        srcs: list[str] = []
+        for raw_src in raw_srcs:
+            src = urljoin(self.signup_url, raw_src)
+            parsed = urlparse(src)
+            if parsed.scheme not in ("http", "https"):
+                continue
+            if parsed.hostname not in ("accounts.x.ai", "assets.x.ai"):
+                continue
+            srcs.append(src)
         # de-dupe preserve order
         seen_src: set[str] = set()
         ordered: list[str] = []
@@ -247,6 +264,11 @@ class XaiHttpClient:
                 continue
             seen_src.add(src)
             ordered.append(src)
+
+        # Next emits shared runtime chunks first and route-specific chunks
+        # last. Reverse before the stable priority sort so signup code is
+        # usually found without downloading the entire deployment.
+        ordered.reverse()
 
         # Prefer likely signup bundles first, then scan the rest.
         def _src_priority(src: str) -> int:
@@ -276,9 +298,9 @@ class XaiHttpClient:
             re.compile(r'"id"\s*:\s*"([0-9a-f]{40,64})"'),
         )
 
-        def _collect_from_js(js: str, src: str) -> None:
+        def _collect_from_js(js: str, src: str) -> bool:
             if not js:
-                return
+                return False
             strong = (
                 "createUserAndSessionRequest" in js
                 or ("turnstileToken" in js and "emailValidationCode" in js)
@@ -288,53 +310,46 @@ class XaiHttpClient:
                 "turnstileToken" in js or "emailValidationCode" in js
             )
             if not (strong or medium or "createServerReference" in js):
-                return
-            ids: list[str] = []
+                return False
+            ids: list[tuple[str, int]] = []
             for pat in patterns:
-                ids.extend(pat.findall(js))
-            # Extra: ids immediately preceding createUser payload usage
-            for m in re.finditer(
-                r'createServerReference\)?\(\s*"([0-9a-f]{32,64})"[^;]{0,200}',
-                js,
-            ):
-                window = m.group(0)
-                bonus = 0
-                if "createUser" in window or "Session" in window:
-                    bonus = 30
-                ids.append(m.group(1))
-                scored.append(( (80 if strong else 40) + bonus, m.group(1), src))
-            for aid in ids:
+                ids.extend((m.group(1), m.start(1)) for m in pat.finditer(js))
+            for aid, pos in ids:
                 base = 80 if strong else (40 if medium else 10)
-                # Prefer ids near the createUser string
-                pos = js.find(aid)
-                if pos >= 0:
-                    near = js[max(0, pos - 200) : pos + 200]
-                    if "createUserAndSessionRequest" in near:
-                        base += 50
-                    if "turnstileToken" in near:
-                        base += 20
-                    if "emailValidationCode" in near:
-                        base += 15
+                near = js[max(0, pos - 600) : pos + 900]
+                if "createUserAndSessionRequest" in near:
+                    base += 100
+                if "clearTextPassword" in near:
+                    base += 35
+                if "turnstileToken" in near:
+                    base += 25
+                if "emailValidationCode" in near:
+                    base += 20
                 scored.append((base, aid, src))
+            return strong and len({aid for aid, _ in ids}) == 1
 
         # Always scan page HTML / inline scripts first
         _collect_from_js(html, "html")
 
         # Cap chunk downloads to keep bootstrap snappy
-        max_chunks = 40
+        max_chunks = 96
+        fetched = 0
         for src in ordered[:max_chunks]:
             try:
-                js = self.sess.get("https://accounts.x.ai" + src, timeout=25).text or ""
+                js = self.sess.get(src, timeout=25).text or ""
+                fetched += 1
             except Exception:
                 continue
-            _collect_from_js(js, src)
+            if _collect_from_js(js, src):
+                break
 
         if not scored:
             self.log(
-                f"[协议] 未从 {len(ordered)} 个 chunk 中解析到 Server Action ID，"
+                f"[协议] 未从 {len(ordered)} 个 chunk 中解析到 Server Action ID "
+                f"(已抓取 {fetched})，"
                 f"沿用 {self.server_action_id[:16]}..."
             )
-            return
+            return False
 
         # Best score wins; break ties by longer/newer-looking hash, skip bare default unless sole hit
         scored.sort(key=lambda x: (x[0], len(x[1])), reverse=True)
@@ -357,6 +372,7 @@ class XaiHttpClient:
             self.log(
                 f"[协议] Server Action ID 确认: {best_id[:20]}... score={best_score}"
             )
+        return True
 
     def _grpc(self, method: str, msg: bytes, *, label: str) -> dict[str, Any]:
         _raise_if_cancelled(self.stop_fn)
@@ -499,13 +515,20 @@ class XaiHttpClient:
             self.log(
                 f"[协议] Server Action 无效 (http={http_st})，重新抓取注册页 JS 后重试"
             )
+            stale_action_id = self.server_action_id
+            refreshed = False
             try:
                 info = self.bootstrap()
-                self.log(
-                    f"[协议] 重试 Action id={str(info.get('server_action_id') or self.server_action_id)[:20]}..."
-                )
+                refreshed = bool(self.server_action_id) and self.server_action_id != stale_action_id
             except Exception as exc:  # noqa: BLE001
                 self.log(f"[协议] 重新 bootstrap 失败: {exc}")
+            if not refreshed:
+                raise RuntimeError(
+                    "Server Action 已失效，刷新注册页后未发现新的 Action ID"
+                )
+            self.log(
+                f"[协议] 重试 Action id={str(info.get('server_action_id') or self.server_action_id)[:20]}..."
+            )
             headers["Next-Action"] = self.server_action_id
             resp = _do_post(self.server_action_id)
             try:

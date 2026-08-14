@@ -50,7 +50,7 @@ DEFAULT_SPECS: dict[str, Any] = {
             "enabled": True,
             "method": "POST",
             "url": "https://accounts.x.ai/sign-up",
-            "headers": {"Next-Action": "7f50061dd2f5b389a530e4a048d5fdf0c48d1d9259", "content-type": "text/plain;charset=UTF-8"},
+            "headers": {"Next-Action": "7fc2b8594721621ae445b209ec87508cecb5db8f47", "content-type": "text/plain;charset=UTF-8"},
             "body_template": {},
             "turnstile_required": True,
             "description": "Next.js server action + turnstile",
